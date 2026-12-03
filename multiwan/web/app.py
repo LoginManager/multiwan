@@ -214,8 +214,12 @@ def set_lb_mode(m):
     kv_ = LBMODES[m][1]
     for k, v in kv_.items(): sh(f"sysctl -qw {k}={v}")
     with open(LBSYSCTL, "w") as f: f.write("# طريقة توزيع الأحمال — من اللوحة\n" + "".join(f"{k}={v}\n" for k, v in kv_.items()))
+def uplink_map():  # الاسم → المدخل، و"" → الافتراضي (الأول)
+    ups = uplinks(); m = {u["name"]: u for u in ups}
+    if ups: m[""] = ups[0]
+    return m
 def lb_info():
-    lines, marks = read_lines(), {}
+    lines, marks, um = read_lines(), {}, uplink_map()
     ct = subprocess.run(["conntrack", "-L", "-f", "ipv4"], capture_output=True, text=True) if sh("command -v conntrack") else None
     if ct is not None:
         for m in re.findall(r"mark=(\d+)", ct.stdout): marks[int(m)] = marks.get(int(m), 0) + 1
@@ -223,7 +227,8 @@ def lb_info():
     for i, l in enumerate(lines):
         if not os.path.exists(f"/sys/class/net/ppp{i}") or not sh(f"ip -4 -o addr show dev ppp{i}"): continue
         w = int(speed(l["weight"]))
-        rows.append({"i": i, "user": l["user"], "uplink": l["uplink"], "w": w, "conns": marks.get(100 + i, 0)})
+        u = um.get(l["uplink"]) or um.get("") or {}
+        rows.append({"i": i, "user": l["user"], "uplink": u.get("name", l["uplink"]), "note": u.get("comment", ""), "w": w, "conns": marks.get(100 + i, 0)})
     tw, tc = sum(r["w"] for r in rows) or 1, sum(r["conns"] for r in rows)
     for r in rows: r["exp"] = round(r["w"] * 100 / tw, 1); r["act"] = round(r["conns"] * 100 / tc, 1) if tc else 0
     nh = sh("ip route show default").count("nexthop") or (1 if sh("ip route show default") else 0)
@@ -347,8 +352,8 @@ main{max-width:1440px;margin:auto;padding:20px}
 .c-tx{background:color-mix(in srgb,var(--tx) 15%,transparent);color:var(--tx)}.c-br{background:color-mix(in srgb,var(--brand2) 15%,transparent);color:var(--brand2)}
 /* tables */
 .tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13.5px}
-th{position:sticky;top:0;background:var(--panel2);color:var(--muted);font-weight:500;font-size:12px;text-align:right;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
-td{padding:9px 12px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
+th{position:sticky;top:0;background:var(--panel2);color:var(--muted);font-weight:500;font-size:12px;text-align:right;padding:10px 9px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 9px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
 tbody tr:hover{background:color-mix(in srgb,var(--brand) 6%,transparent)}tfoot td{background:var(--panel2);font-weight:600;border-bottom:0}
 .rx{color:var(--rx)}.tx{color:var(--tx)}.b{font-weight:600}
 .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600}
@@ -365,7 +370,7 @@ button.ghost,.btn.ghost{background:var(--panel2);color:var(--text);border-color:
 button.green{background:#16a34a}button.red{background:#dc2626}button.orange{background:#d97706}button.gray{background:#475569}
 .ib{width:30px;height:30px;padding:0;border-radius:8px;background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
 .ib:hover{color:var(--text);background:var(--line)}.ib.ok:hover{color:var(--ok)}.ib.warn:hover{color:var(--warn)}.ib.bad:hover{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--line))}
-.acts{display:flex;gap:5px}form.inline{display:inline}
+.acts{display:flex;gap:5px}.upc{display:flex;flex-direction:column;align-items:flex-start;gap:3px}.upc .muted{font-size:11.5px;line-height:1.2}form.inline{display:inline}
 input,select,textarea{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:8px 10px;font:inherit;font-size:13.5px;outline:none;transition:border .15s,box-shadow .15s}
 input:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}
 select.mini{padding:4px 8px;font-size:12.5px;border-radius:7px}textarea{width:100%;direction:ltr;font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
@@ -472,7 +477,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <form class="inline" method="post" action="/apply"><button>''' + icon("check") + r'''تطبيق الإعدادات</button></form></div>
 <div class="bd p0 tw"><table><thead><tr><th>#</th><th>المستخدم</th><th>المدخل / الكرت</th><th class="hm">MAC</th><th class="hm">السرعة</th><th>الحالة</th><th>IP</th><th>المدة</th><th>الجلسة <span class="ltr"><span class="rx">↓</span> / <span class="tx">↑</span></span></th><th>الإجمالي <span class="ltr"><span class="rx">↓</span> / <span class="tx">↑</span></span></th><th>إجراءات</th></tr></thead><tbody id="lt">
 {% for s in st %}<tr id="r{{s.i}}"><td class="muted num">{{s.i}}</td><td class="b ltr">{{s.user}}</td>
-<td><div class="row" style="gap:6px;flex-wrap:nowrap"><form class="inline" method="post" action="/set-uplink/{{s.i}}"><select name="uplink" class="mini" onchange="this.form.submit()">{% for u in ups %}<option value="{{u.name}}" {% if s.uplink==u.name or (not s.uplink and loop.first) %}selected{% endif %}>{{u.name}}</option>{% endfor %}</select></form><span class="muted">{{s.iface}}</span></div></td>
+<td><div class="upc"><form class="inline" method="post" action="/set-uplink/{{s.i}}"><select name="uplink" class="mini" onchange="this.form.submit()">{% for u in ups %}<option value="{{u.name}}" {% if s.uplink==u.name or (not s.uplink and loop.first) %}selected{% endif %}>{{u.name}}</option>{% endfor %}</select></form>{% set uu = upmap.get(s.uplink) or upmap.get("") %}<span class="muted">{% if uu and uu.comment %}{{uu.comment}} · {% endif %}{{s.iface}}</span></div></td>
 <td class="hm"><span class="mac">{{s.mac}}</span></td><td class="hm num ltr">{{s.weight}}M</td><td><span class="state badge {{s.state}}">{{s.state}}</span></td>
 <td class="ltr num"><span class="f-ip">{{s.ip}}</span></td><td class="num"><span class="f-up">{{s.uptime}}</span><span class="f-df DOWN">{{s.downfor}}</span></td>
 <td class="num ltr"><span class="rx f-rx">{{s.rx}}</span> <span class="muted">/</span> <span class="tx f-tx">{{s.tx}}</span></td>
@@ -495,7 +500,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <label class="f">المستخدم<input name="user" required class="ltr"></label><label class="f">كلمة السر<input name="pass" required class="ltr"></label>
 <label class="f">السرعة (Mbps)<input name="weight" type="number" min="1" max="10000" value="16" list="speeds" required></label>
 <label class="f">MAC (اختياري)<input name="mac" placeholder="تلقائي" class="ltr"></label>
-<label class="f">المدخل<select name="uplink">{% for u in ups %}<option value="{{u.name}}">{{u.name}}</option>{% endfor %}</select></label>
+<label class="f">المدخل<select name="uplink">{% for u in ups %}<option value="{{u.name}}">{{u.name}}{% if u.comment %} — {{u.comment}}{% endif %}</option>{% endfor %}</select></label>
 <button class="green">''' + icon("plus") + r'''إضافة وتطبيق</button></div></form>
 <div class="sub">دفعة — سطر لكل خط: <span class="ltr">user,pass,mbps,mac,uplink</span> <span class="muted">(السرعة بالميقا، والـMAC والمدخل اختيارية)</span></div>
 <form method="post" action="/bulk"><textarea name="bulk" rows="4"></textarea><div class="row" style="margin-top:8px"><button>إضافة الدفعة وتطبيق</button></div></form>
@@ -506,7 +511,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <label class="f">يبدأ من<input name="start" type="number" value="11"></label><label class="f">خانات<input name="pad" type="number" min="1" max="4" value="2"></label>
 <label class="f">قالب كلمة السر<input name="ptpl" value="pass{n}" class="ltr" required></label>
 <label class="f">السرعة (Mbps)<input name="weight" type="number" min="1" max="10000" value="16" list="speeds" required></label>
-<label class="f">المدخل<select name="uplink">{% for u in ups %}<option value="{{u.name}}">{{u.name}}</option>{% endfor %}</select></label>
+<label class="f">المدخل<select name="uplink">{% for u in ups %}<option value="{{u.name}}">{{u.name}}{% if u.comment %} — {{u.comment}}{% endif %}</option>{% endfor %}</select></label>
 <label class="f">بعد الإضافة<select name="state"><option value="stopped">موقوف</option><option value="running">شغّال</option></select></label>
 <button class="green">إضافة</button></div></form>
 </div></details>
@@ -523,7 +528,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 {% if not lb.ct %}<div class="note bad">أداة conntrack غير مثبتة — نفّذ: <b class="ltr">apt install conntrack</b> (أو multiwan-update)</div>{% endif %}
 <div class="card" id="lb"><div class="hd"><h3>''' + icon("lb") + r'''التوزيع الفعلي مقابل المتوقع</h3><span class="sp"></span><span class="legend"><span class="UP">الفعلي</span><span style="color:var(--warn)">المتوقع حسب السرعة</span></span></div>
 <div class="bd p0 tw"><table><thead><tr><th>الخط</th><th>المستخدم</th><th>المدخل</th><th>السرعة</th><th>المتوقع</th><th>الاتصالات</th><th>الفعلي</th><th style="width:32%"></th></tr></thead><tbody id="lb_rows">
-{% for r in lb.rows %}<tr><td class="num">ppp{{r.i}}</td><td class="ltr">{{r.user}}</td><td>{{r.uplink or '—'}}</td><td class="num ltr">{{r.w}}M</td><td class="num">{{r.exp}}%</td><td class="num">{{r.conns}}</td><td class="num b">{{r.act}}%</td>
+{% for r in lb.rows %}<tr><td class="num">ppp{{r.i}}</td><td class="ltr">{{r.user}}</td><td>{{r.uplink or '—'}}{% if r.note %}<div class="muted">{{r.note}}</div>{% endif %}</td><td class="num ltr">{{r.w}}M</td><td class="num">{{r.exp}}%</td><td class="num">{{r.conns}}</td><td class="num b">{{r.act}}%</td>
 <td><div class="meter"><i style="width:{{[r.act*2,100]|min}}%"></i><b style="inset-inline-start:{{[r.exp*2,100]|min}}%"></b></div></td></tr>{% endfor %}
 {% if not lb.rows %}<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">لا توجد خطوط متصلة الآن</td></tr>{% endif %}
 </tbody></table></div>
@@ -563,7 +568,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <div class="card"><div class="hd"><h3>''' + icon("box") + r'''قائمة الاحتياط <span class="tag num">{{res|length}}</span></h3><span class="sp"></span>
 <form method="post" action="/failover-conf" class="row"><span class="muted">الاستبدال بعد</span><input name="hours" type="number" min="1" value="{{fo.FAILOVER_HOURS}}" style="width:76px"><span class="muted">ساعة بدون IP</span><button class="ghost">حفظ</button></form></div>
 <div class="bd p0 tw"><table><thead><tr><th>#</th><th>المستخدم</th><th>السرعة</th><th>MAC</th><th>المدخل</th><th></th></tr></thead><tbody>
-{% for r in res %}<tr><td class="muted num">{{loop.index0}}</td><td class="ltr b">{{r.user}}</td><td class="num ltr">{{r.weight}}M</td><td><span class="mac">{{r.mac or '-'}}</span></td><td>{{r.uplink or '—'}}</td>
+{% for r in res %}<tr><td class="muted num">{{loop.index0}}</td><td class="ltr b">{{r.user}}</td><td class="num ltr">{{r.weight}}M</td><td><span class="mac">{{r.mac or '-'}}</span></td><td>{% set uu = upmap.get(r.uplink) if r.uplink else None %}{{r.uplink or '—'}}{% if uu and uu.comment %}<div class="muted">{{uu.comment}}</div>{% endif %}</td>
 <td><div class="acts"><form class="inline" method="post" action="/reserve-use/{{loop.index0}}"><button class="green">تفعيل كخط الآن</button></form><form class="inline" method="post" action="/reserve-del/{{loop.index0}}"><button class="ib bad" title="حذف">''' + icon("trash") + r'''</button></form></div></td></tr>{% endfor %}
 {% if not res %}<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">القائمة فارغة</td></tr>{% endif %}
 </tbody></table></div>
@@ -621,7 +626,7 @@ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{show(b.datas
 function filt(){const q=document.getElementById('q').value.toLowerCase();document.querySelectorAll('#lt tr[id]').forEach(r=>r.style.display=r.textContent.toLowerCase().includes(q)?'':'none');}
 // ---------- الحالة ----------
 function hb(n){const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++;}return n.toFixed(1)+' '+u[i];}
-const $=id=>document.getElementById(id);
+const $=id=>document.getElementById(id);const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function refresh(){try{const d=await (await fetch('/api/status')).json();let up=0;
 for(const s of d){const tr=$('r'+s.i);if(s.state=='UP')up++;if(!tr)continue;const st=tr.querySelector('.state');st.textContent=s.state;st.className='state badge '+s.state;
 for(const k of ['ip','up','df','rx','tx','trx','ttx']){const e=tr.querySelector('.f-'+k);if(e)e.textContent=s[{ip:'ip',up:'uptime',df:'downfor',rx:'rx',tx:'tx',trx:'trx',ttx:'ttx'}[k]];}}
@@ -632,7 +637,7 @@ refresh();setInterval(refresh,5000);
 // ---------- توزيع الأحمال ----------
 async function lbtick(){try{const d=await (await fetch('/api/lb')).json();$('lb_ecmp').textContent=d.ecmp;$('lb_total').textContent=d.total;$('k_conn').textContent=d.total;
 if(!d.rows.length){$('lb_rows').innerHTML='<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">لا توجد خطوط متصلة الآن</td></tr>';return;}
-$('lb_rows').innerHTML=d.rows.map(r=>`<tr><td class="num">ppp${r.i}</td><td class="ltr">${r.user}</td><td>${r.uplink||'—'}</td><td class="num ltr">${r.w}M</td><td class="num">${r.exp}%</td><td class="num">${r.conns}</td><td class="num b">${r.act}%</td><td><div class="meter"><i style="width:${Math.min(r.act*2,100)}%"></i><b style="inset-inline-start:${Math.min(r.exp*2,100)}%"></b></div></td></tr>`).join('');}catch(e){}}
+$('lb_rows').innerHTML=d.rows.map(r=>`<tr><td class="num">ppp${r.i}</td><td class="ltr">${esc(r.user)}</td><td>${esc(r.uplink||'—')}${r.note?`<div class="muted">${esc(r.note)}</div>`:''}</td><td class="num ltr">${r.w}M</td><td class="num">${r.exp}%</td><td class="num">${r.conns}</td><td class="num b">${r.act}%</td><td><div class="meter"><i style="width:${Math.min(r.act*2,100)}%"></i><b style="inset-inline-start:${Math.min(r.exp*2,100)}%"></b></div></td></tr>`).join('');}catch(e){}}
 setInterval(()=>{const t=document.querySelector('.tab.on');if(t&&(t.dataset.tab==='lbt'||t.dataset.tab==='ov'))lbtick()},10000);
 // ---------- الرسوم ----------
 const N=150,HIST={};function hist(k){return HIST[k]||(HIST[k]=[]);}function push(k,rx,tx){const h=hist(k);h.push([rx,tx]);if(h.length>N)h.shift();}
@@ -664,7 +669,7 @@ EDIT = _PAGE_SIMPLE("تعديل خط", r'''<div class="card" style="max-width:64
 <label class="f">المستخدم<input name="user" value="{{l.user}}" required class="ltr"></label>
 <label class="f">كلمة السر<input name="pass" value="{{l.pass}}" required class="ltr"></label>
 <label class="f">السرعة (Mbps)<input name="weight" type="number" min="1" max="10000" value="{{l.weight}}" list="speeds" required></label>
-<label class="f">المدخل<select name="uplink">{% for u in ups %}<option value="{{u.name}}" {% if l.uplink==u.name %}selected{% endif %}>{{u.name}} ({{u.iface}})</option>{% endfor %}</select></label>
+<label class="f">المدخل<select name="uplink">{% for u in ups %}<option value="{{u.name}}" {% if l.uplink==u.name %}selected{% endif %}>{{u.name}}{% if u.comment %} — {{u.comment}}{% endif %} ({{u.iface}})</option>{% endfor %}</select></label>
 <label class="f" style="grid-column:1/-1"><span>MAC — فارغ = تلقائي <span class="ltr">{{auto}}</span></span><input name="mac" value="{{l.mac}}" class="ltr" placeholder="{{auto}}"></label>
 </div><div class="row" style="margin-top:16px"><button class="green">''' + icon("check") + r'''حفظ وتطبيق</button><a class="btn ghost" href="/#ln">إلغاء</a></div></form></div></div>''')
 
@@ -681,7 +686,7 @@ def index():
             try: d = int(open(f"{STATE}/next-{i}").read()); nexts.append({"i": i, "user": l["user"], "left": fmt_dur(max(0, d - time.time()))})
             except Exception: nexts.append({"i": i, "user": l["user"], "left": "—"})
     return render_template_string(PAGE, st=status(), ups=uplinks(), free=free_ifaces(), res=read_csv5(RES), failed=read_failed(),
-                                  fo=fo_conf(), rc=rc, rc_state=rcs, nexts=nexts, net=net_info(), admin_user=creds()[0], lb=lb_info(), lbmodes=LBMODES)
+                                  fo=fo_conf(), rc=rc, rc_state=rcs, nexts=nexts, upmap=uplink_map(), net=net_info(), admin_user=creds()[0], lb=lb_info(), lbmodes=LBMODES)
 
 @app.route("/api/status")
 @auth
