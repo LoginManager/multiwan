@@ -18,7 +18,8 @@ mkdir -p /etc/ppp/peers
 rm -f /etc/ppp/peers/line*
 i=0
 while IFS=, read -r u p w m up; do
-  u=$(echo "$u"|tr -d '\r '); p=$(echo "$p"|tr -d '\r '); w=$(echo "$w"|tr -d '\r '); w=${w:-1}
+  u=$(echo "$u"|tr -d '\r '); p=$(echo "$p"|tr -d '\r ')
+  w=$(echo "$w" | grep -o '^[0-9]*' | head -1); w=${w:-16}; [ "$w" -ge 1 ] || w=1   # السرعة بالميقا (فارغ = 16)
   [ -z "$u" ] && continue
   echo "$i $w" >> $D/weights
   printf '"%s" * "%s" *\n' "$u" "$p" | tee -a /etc/ppp/chap-secrets >> /etc/ppp/pap-secrets
@@ -39,6 +40,8 @@ P
 done < "$CSV"
 N=$i
 chmod 600 /etc/ppp/chap-secrets /etc/ppp/pap-secrets
+# أوزان ECMP = السرعة بالميقا؛ النواة تقبل 1..256 فإن تجاوزها خط نُصغّر الكل بنفس النسبة
+awk 'NR==FNR{if($2>m)m=$2;next} {w=$2; if(m>256) w=int(w*256/m+0.5); if(w<1) w=1; print $1, w}' $D/weights $D/weights > $D/weights.tmp && mv $D/weights.tmp $D/weights
 
 j=$N; while [ $j -lt $OLDN ]; do systemctl disable --now pppoe@$j >/dev/null 2>&1 || true; ip link del mv$j 2>/dev/null || true; j=$((j+1)); done
 

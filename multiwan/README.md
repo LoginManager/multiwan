@@ -5,7 +5,7 @@
 ## المميزات
 - macvlan بـMAC مستقل لكل خط (قابل للتخصيص)
 - **مداخل متعددة**: كل مدخل = كرت شبكة في الـVM؛ الـVLAN tag يُضبط على الكرت في Proxmox، ومن اللوحة تختار لكل خط مدخله
-- توزيع الحمل ECMP مع أوزان (16M / 8M) + مُصلّح دوري للجدول
+- توزيع الحمل ECMP حسب سرعة كل خط بالميقا (مثلاً 16 و 8 و 100) + مُصلّح دوري للجدول
 - ثبات كل اتصال على خطه (ct mark): انقطاع/عودة خط لا يقطع اتصالات الخطوط الأخرى
 - قسم "توزيع الأحمال": الاتصالات النشطة لكل خط مقابل المتوقع حسب الوزن، واختيار الطريقة (لكل اتصال / لكل عميل / لكل عميل+موقع)
 - إعادة اتصال مجدولة: عشوائية مستقلة لكل خط، أو دورة لكل الخطوط
@@ -40,7 +40,7 @@ WAN_BRIDGE=Fiber02 WAN_TAGS="1104 1105" ADMIN_PASS=MyPass123 \
 LINES_FILE=/root/lines.csv bash proxmox-deploy.sh -y
 ```
 - `WAN_TAGS`: مدخل لكل عنصر (الافتراضي 6: `1104 1105 1106 1107 1108 1109`) — `1104` أو `Fiber03:200` (bridge آخر) أو `Fiber03:-` (بدون tag)
-- `LINES_FILE` اختياري: CSV بالخطوط `user,pass,weight,mac,uplink` (أو أضفها لاحقاً من اللوحة)
+- `LINES_FILE` اختياري: CSV بالخطوط `user,pass,mbps,mac,uplink` (السرعة بالميقا) (أو أضفها لاحقاً من اللوحة)
 - نسخة الملف الواحد `multiwan-proxmox.sh` (المشروع مضمّن) تُبنى بـ `bash tools/build-allinone.sh`
 - إضافة WAN لاحقاً لـVM قائمة: `qm set 105 --net8 virtio,bridge=Fiber02,tag=1110,firewall=0` ثم من اللوحة ← المداخل ← إضافة (الكرت الجديد يظهر في القائمة)
 - تحديث الكود داخل VM موجودة (الخطوط والإعدادات تبقى): `bash multiwan-proxmox.sh --update 115`
@@ -61,7 +61,7 @@ qm set 105 --net3 virtio,bridge=Fiber02,tag=1105,firewall=0     # wan2 (اختي
 git clone https://github.com/LoginManager/multiwan.git && cd multiwan/multiwan
 nano etc/multiwan.conf     # الكروت، عناوين الإدارة والـLAN، كلمة سر اللوحة
 nano etc/uplinks.csv       # name,iface,comment  — المداخل
-nano etc/lines.csv         # user,pass,weight,mac,uplink — الخطوط الأولية (اختياري)
+nano etc/lines.csv         # user,pass,mbps,mac,uplink — الخطوط الأولية (اختياري، السرعة بالميقا)
 bash install.sh            # يعيد الإقلاع عند الحاجة لتبديل الكيرنل
 ```
 اللوحة: `http://<MGMT_IP>:8080`

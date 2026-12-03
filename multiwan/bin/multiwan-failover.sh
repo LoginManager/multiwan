@@ -19,7 +19,7 @@ for i in $(seq 0 $((N-1))); do
   sed -i '0,/^.*[^[:space:]].*$/{/^.*[^[:space:]].*$/d}' $RES
   # الاحتياط يرث المدخل القديم إن لم يحدد مدخلاً
   IFS=, read -r su sp sw sm sup <<< "$spare"; oup=$(echo "$old" | cut -d, -f5); [ -z "$sup" ] && sup=$oup
-  esc=$(printf '%s' "$su,$sp,${sw:-1},$sm,$sup" | sed 's/[&/\]/\\&/g')
+  esc=$(printf '%s' "$su,$sp,${sw:-16},$sm,$sup" | sed 's/[&/\]/\\&/g')
   sed -i "$((i+1))s/.*/$esc/" $CSV
   echo "$(date '+%F %T'),$i,$old" >> $FAILED
   rm -f $f; changed=1

@@ -33,6 +33,10 @@ def norm_mac(m):
     if m and len(m) == 12 and ":" not in m: m = ":".join(m[i:i+2] for i in range(0, 12, 2))
     return m if MACRE.match(m) else ""
 
+DEF_SPEED = "16"
+def speed(v, default=DEF_SPEED):  # سرعة الخط بالميقا من "16" أو "16M" أو "16 Mbps" → "16"
+    m = re.match(r'\s*(\d+(?:\.\d+)?)', str(v or ""))
+    return str(max(1, round(float(m.group(1))))) if m else default
 def read_csv5(path):
     out = []
     if os.path.exists(path):
@@ -40,7 +44,7 @@ def read_csv5(path):
             for row in csv.reader(f):
                 if not row or not row[0].strip(): continue
                 row += [""] * (5 - len(row))
-                out.append({"user": row[0].strip(), "pass": row[1].strip(), "weight": row[2].strip() or "1",
+                out.append({"user": row[0].strip(), "pass": row[1].strip(), "weight": speed(row[2]),
                             "mac": norm_mac(row[3]), "uplink": row[4].strip()})
     return out
 def write_csv5(path, lines):
@@ -122,7 +126,7 @@ def read_failed():
         for row in csv.reader(open(FAILED)):
             if len(row) >= 3:
                 row += [""] * (7 - len(row))
-                out.append({"when": row[0], "idx": row[1], "user": row[2], "pass": row[3], "weight": row[4] or "1", "mac": row[5], "uplink": row[6]})
+                out.append({"when": row[0], "idx": row[1], "user": row[2], "pass": row[3], "weight": speed(row[4]), "mac": row[5], "uplink": row[6]})
     return out
 def write_failed(rows):
     with open(FAILED, "w") as f:
@@ -218,7 +222,7 @@ def lb_info():
     rows = []
     for i, l in enumerate(lines):
         if not os.path.exists(f"/sys/class/net/ppp{i}") or not sh(f"ip -4 -o addr show dev ppp{i}"): continue
-        w = int(l["weight"]) if str(l["weight"]).isdigit() else 1
+        w = int(speed(l["weight"]))
         rows.append({"i": i, "user": l["user"], "uplink": l["uplink"], "w": w, "conns": marks.get(100 + i, 0)})
     tw, tc = sum(r["w"] for r in rows) or 1, sum(r["conns"] for r in rows)
     for r in rows: r["exp"] = round(r["w"] * 100 / tw, 1); r["act"] = round(r["conns"] * 100 / tc, 1) if tc else 0
@@ -290,17 +294,17 @@ def parse_upload(fs):
     for r in rows:
         r += [""] * (5 - len(r))
         if not r[0] or not r[1] or r[0].lower() in ("user","username","المستخدم","اسم المستخدم","login"): continue
-        out.append({"user": r[0], "pass": r[1], "weight": r[2] if r[2].isdigit() else "1", "mac": norm_mac(r[3]), "uplink": r[4]})
+        out.append({"user": r[0], "pass": r[1], "weight": speed(r[2]), "mac": norm_mac(r[3]), "uplink": r[4]})
     return out, os.path.basename(path)
 
 def form_line(f):
-    return {"user": f["user"].strip(), "pass": f["pass"].strip(), "weight": f.get("weight","1").strip() or "1",
+    return {"user": f["user"].strip(), "pass": f["pass"].strip(), "weight": speed(f.get("weight")),
             "mac": norm_mac(f.get("mac","")), "uplink": f.get("uplink","").strip()}
 def parse_bulk(text):
     out = []
     for row in text.splitlines():
         p = [x.strip() for x in row.split(",")] + [""] * 5
-        if p[0] and p[1]: out.append({"user": p[0], "pass": p[1], "weight": p[2] or "1", "mac": norm_mac(p[3]), "uplink": p[4]})
+        if p[0] and p[1]: out.append({"user": p[0], "pass": p[1], "weight": speed(p[2]), "mac": norm_mac(p[3]), "uplink": p[4]})
     return out
 
 # ---------------- templates ----------------
@@ -334,9 +338,9 @@ main{max-width:1440px;margin:auto;padding:20px}
 .card>.hd{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .card>.hd h3{margin:0;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}.card>.hd .sp{flex:1}
 .card>.bd{padding:16px 18px}.card>.bd.p0{padding:0}
-.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;margin-bottom:18px}
-.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:var(--shadow);position:relative;overflow:hidden}
-.kpi .l{color:var(--muted);font-size:12.5px;display:flex;align-items:center;gap:6px;padding-inline-end:44px}.kpi .v{font-size:26px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums;direction:ltr;text-align:right}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-bottom:18px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.kpi .l{color:var(--muted);font-size:12.5px;display:flex;align-items:center;gap:6px;padding-inline-end:44px}.kpi .v{font-size:23px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums;direction:ltr;text-align:right}
 .kpi .v small{font-size:13px;font-weight:500;color:var(--muted)}.kpi .ic{position:absolute;inset-inline-end:14px;top:14px;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;opacity:.9}
 .kpi .bar{height:6px;border-radius:9px;background:var(--panel2);margin-top:10px;overflow:hidden}.kpi .bar i{display:block;height:100%;background:var(--ok);border-radius:9px;transition:width .4s}
 .c-ok{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}.c-rx{background:color-mix(in srgb,var(--rx) 15%,transparent);color:var(--rx)}
@@ -442,6 +446,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <section class="tab" data-tab="ov">
 <div class="kpis">
  <div class="kpi"><div class="ic c-ok">''' + icon("lines") + r'''</div><div class="l">الخطوط المتصلة</div><div class="v"><span id="k_up">{{st|selectattr('state','equalto','UP')|list|length}}</span> <small>/ {{st|length}}</small></div><div class="bar"><i id="k_upbar" style="width:{{ ((st|selectattr('state','equalto','UP')|list|length) * 100 / (st|length or 1))|round }}%"></i></div></div>
+ <div class="kpi"><div class="ic c-ok">''' + icon("lb") + r'''</div><div class="l">السعة المتصلة</div><div class="v"><span id="k_cap">{{st|selectattr('state','equalto','UP')|map(attribute='weight')|map('int')|sum}}</span> <small>/ {{st|map(attribute='weight')|map('int')|sum}} Mbps</small></div></div>
  <div class="kpi"><div class="ic c-rx">''' + icon("down") + r'''</div><div class="l">التنزيل الآن</div><div class="v"><span id="k_rx">0</span> <small>Mbps</small></div></div>
  <div class="kpi"><div class="ic c-tx">''' + icon("up") + r'''</div><div class="l">الرفع الآن</div><div class="v"><span id="k_tx">0</span> <small>Mbps</small></div></div>
  <div class="kpi"><div class="ic c-rx">''' + icon("down") + r'''</div><div class="l">إجمالي التنزيل</div><div class="v" id="k_trx">{{st|sum(attribute='trx_b')|human}}</div></div>
@@ -465,10 +470,10 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <form class="inline" method="post" action="/restart-all" onsubmit="return confirm('إعادة تشغيل كل الخطوط؟')"><button class="ghost">''' + icon("restart") + r'''إعادة الكل</button></form>
 <form class="inline" method="post" action="/stop-all" onsubmit="return confirm('إيقاف كل الخطوط؟')"><button class="ghost">''' + icon("power") + r'''إيقاف الكل</button></form>
 <form class="inline" method="post" action="/apply"><button>''' + icon("check") + r'''تطبيق الإعدادات</button></form></div>
-<div class="bd p0 tw"><table><thead><tr><th>#</th><th>المستخدم</th><th>المدخل / الكرت</th><th class="hm">MAC</th><th class="hm">الوزن</th><th>الحالة</th><th>IP</th><th>المدة</th><th>الجلسة <span class="ltr"><span class="rx">↓</span> / <span class="tx">↑</span></span></th><th>الإجمالي <span class="ltr"><span class="rx">↓</span> / <span class="tx">↑</span></span></th><th>إجراءات</th></tr></thead><tbody id="lt">
+<div class="bd p0 tw"><table><thead><tr><th>#</th><th>المستخدم</th><th>المدخل / الكرت</th><th class="hm">MAC</th><th class="hm">السرعة</th><th>الحالة</th><th>IP</th><th>المدة</th><th>الجلسة <span class="ltr"><span class="rx">↓</span> / <span class="tx">↑</span></span></th><th>الإجمالي <span class="ltr"><span class="rx">↓</span> / <span class="tx">↑</span></span></th><th>إجراءات</th></tr></thead><tbody id="lt">
 {% for s in st %}<tr id="r{{s.i}}"><td class="muted num">{{s.i}}</td><td class="b ltr">{{s.user}}</td>
 <td><div class="row" style="gap:6px;flex-wrap:nowrap"><form class="inline" method="post" action="/set-uplink/{{s.i}}"><select name="uplink" class="mini" onchange="this.form.submit()">{% for u in ups %}<option value="{{u.name}}" {% if s.uplink==u.name or (not s.uplink and loop.first) %}selected{% endif %}>{{u.name}}</option>{% endfor %}</select></form><span class="muted">{{s.iface}}</span></div></td>
-<td class="hm"><span class="mac">{{s.mac}}</span></td><td class="hm num">{{s.weight}}</td><td><span class="state badge {{s.state}}">{{s.state}}</span></td>
+<td class="hm"><span class="mac">{{s.mac}}</span></td><td class="hm num ltr">{{s.weight}}M</td><td><span class="state badge {{s.state}}">{{s.state}}</span></td>
 <td class="ltr num"><span class="f-ip">{{s.ip}}</span></td><td class="num"><span class="f-up">{{s.uptime}}</span><span class="f-df DOWN">{{s.downfor}}</span></td>
 <td class="num ltr"><span class="rx f-rx">{{s.rx}}</span> <span class="muted">/</span> <span class="tx f-tx">{{s.tx}}</span></td>
 <td class="num b ltr" title="منذ {{s.since or 'البداية'}}"><span class="rx f-trx">{{s.trx}}</span> <span class="muted">/</span> <span class="tx f-ttx">{{s.ttx}}</span></td>
@@ -488,11 +493,11 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <div class="sub">خط واحد</div>
 <form method="post" action="/add"><div class="grid">
 <label class="f">المستخدم<input name="user" required class="ltr"></label><label class="f">كلمة السر<input name="pass" required class="ltr"></label>
-<label class="f">الوزن<select name="weight"><option value="1">1 (8M)</option><option value="2" selected>2 (16M)</option><option value="3">3</option><option value="4">4</option></select></label>
+<label class="f">السرعة (Mbps)<input name="weight" type="number" min="1" max="10000" value="16" list="speeds" required></label>
 <label class="f">MAC (اختياري)<input name="mac" placeholder="تلقائي" class="ltr"></label>
 <label class="f">المدخل<select name="uplink">{% for u in ups %}<option value="{{u.name}}">{{u.name}}</option>{% endfor %}</select></label>
 <button class="green">''' + icon("plus") + r'''إضافة وتطبيق</button></div></form>
-<div class="sub">دفعة — سطر لكل خط: <span class="ltr">user,pass,weight,mac,uplink</span> <span class="muted">(الوزن والـMAC والمدخل اختيارية)</span></div>
+<div class="sub">دفعة — سطر لكل خط: <span class="ltr">user,pass,mbps,mac,uplink</span> <span class="muted">(السرعة بالميقا، والـMAC والمدخل اختيارية)</span></div>
 <form method="post" action="/bulk"><textarea name="bulk" rows="4"></textarea><div class="row" style="margin-top:8px"><button>إضافة الدفعة وتطبيق</button></div></form>
 <div class="sub">عدة خطوط بالعدد</div>
 <form method="post" action="/add-many"><div class="grid">
@@ -500,7 +505,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <label class="f">قالب المستخدم ({n}=الرقم)<input name="utpl" value="line{n}@isp" class="ltr" required></label>
 <label class="f">يبدأ من<input name="start" type="number" value="11"></label><label class="f">خانات<input name="pad" type="number" min="1" max="4" value="2"></label>
 <label class="f">قالب كلمة السر<input name="ptpl" value="pass{n}" class="ltr" required></label>
-<label class="f">الوزن<select name="weight"><option value="1">1</option><option value="2" selected>2</option></select></label>
+<label class="f">السرعة (Mbps)<input name="weight" type="number" min="1" max="10000" value="16" list="speeds" required></label>
 <label class="f">المدخل<select name="uplink">{% for u in ups %}<option value="{{u.name}}">{{u.name}}</option>{% endfor %}</select></label>
 <label class="f">بعد الإضافة<select name="state"><option value="stopped">موقوف</option><option value="running">شغّال</option></select></label>
 <button class="green">إضافة</button></div></form>
@@ -516,9 +521,9 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 </div>
 {% if not lb.sticky %}<div class="note bad">ثبات الاتصالات غير مفعّل — نفّذ داخل الـVM: <b class="ltr">multiwan-update</b></div>{% endif %}
 {% if not lb.ct %}<div class="note bad">أداة conntrack غير مثبتة — نفّذ: <b class="ltr">apt install conntrack</b> (أو multiwan-update)</div>{% endif %}
-<div class="card" id="lb"><div class="hd"><h3>''' + icon("lb") + r'''التوزيع الفعلي مقابل المتوقع</h3><span class="sp"></span><span class="legend"><span class="UP">الفعلي</span><span style="color:var(--warn)">المتوقع حسب الوزن</span></span></div>
-<div class="bd p0 tw"><table><thead><tr><th>الخط</th><th>المستخدم</th><th>المدخل</th><th>الوزن</th><th>المتوقع</th><th>الاتصالات</th><th>الفعلي</th><th style="width:32%"></th></tr></thead><tbody id="lb_rows">
-{% for r in lb.rows %}<tr><td class="num">ppp{{r.i}}</td><td class="ltr">{{r.user}}</td><td>{{r.uplink or '—'}}</td><td class="num">{{r.w}}</td><td class="num">{{r.exp}}%</td><td class="num">{{r.conns}}</td><td class="num b">{{r.act}}%</td>
+<div class="card" id="lb"><div class="hd"><h3>''' + icon("lb") + r'''التوزيع الفعلي مقابل المتوقع</h3><span class="sp"></span><span class="legend"><span class="UP">الفعلي</span><span style="color:var(--warn)">المتوقع حسب السرعة</span></span></div>
+<div class="bd p0 tw"><table><thead><tr><th>الخط</th><th>المستخدم</th><th>المدخل</th><th>السرعة</th><th>المتوقع</th><th>الاتصالات</th><th>الفعلي</th><th style="width:32%"></th></tr></thead><tbody id="lb_rows">
+{% for r in lb.rows %}<tr><td class="num">ppp{{r.i}}</td><td class="ltr">{{r.user}}</td><td>{{r.uplink or '—'}}</td><td class="num ltr">{{r.w}}M</td><td class="num">{{r.exp}}%</td><td class="num">{{r.conns}}</td><td class="num b">{{r.act}}%</td>
 <td><div class="meter"><i style="width:{{[r.act*2,100]|min}}%"></i><b style="inset-inline-start:{{[r.exp*2,100]|min}}%"></b></div></td></tr>{% endfor %}
 {% if not lb.rows %}<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">لا توجد خطوط متصلة الآن</td></tr>{% endif %}
 </tbody></table></div>
@@ -557,16 +562,16 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <section class="tab" data-tab="rs">
 <div class="card"><div class="hd"><h3>''' + icon("box") + r'''قائمة الاحتياط <span class="tag num">{{res|length}}</span></h3><span class="sp"></span>
 <form method="post" action="/failover-conf" class="row"><span class="muted">الاستبدال بعد</span><input name="hours" type="number" min="1" value="{{fo.FAILOVER_HOURS}}" style="width:76px"><span class="muted">ساعة بدون IP</span><button class="ghost">حفظ</button></form></div>
-<div class="bd p0 tw"><table><thead><tr><th>#</th><th>المستخدم</th><th>الوزن</th><th>MAC</th><th>المدخل</th><th></th></tr></thead><tbody>
-{% for r in res %}<tr><td class="muted num">{{loop.index0}}</td><td class="ltr b">{{r.user}}</td><td class="num">{{r.weight}}</td><td><span class="mac">{{r.mac or '-'}}</span></td><td>{{r.uplink or '—'}}</td>
+<div class="bd p0 tw"><table><thead><tr><th>#</th><th>المستخدم</th><th>السرعة</th><th>MAC</th><th>المدخل</th><th></th></tr></thead><tbody>
+{% for r in res %}<tr><td class="muted num">{{loop.index0}}</td><td class="ltr b">{{r.user}}</td><td class="num ltr">{{r.weight}}M</td><td><span class="mac">{{r.mac or '-'}}</span></td><td>{{r.uplink or '—'}}</td>
 <td><div class="acts"><form class="inline" method="post" action="/reserve-use/{{loop.index0}}"><button class="green">تفعيل كخط الآن</button></form><form class="inline" method="post" action="/reserve-del/{{loop.index0}}"><button class="ib bad" title="حذف">''' + icon("trash") + r'''</button></form></div></td></tr>{% endfor %}
 {% if not res %}<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">القائمة فارغة</td></tr>{% endif %}
 </tbody></table></div>
 <div class="bd"><p class="muted" style="margin-top:0">أي خط مفعّل يبقى بدون IP المدة المحددة يُستبدل بأول خط احتياط، وبياناته القديمة تنتقل للمستبدَلة.</p>
 <div class="split"><form method="post" action="/reserve-upload" enctype="multipart/form-data" class="drop"><div class="sub">''' + icon("upload") + r''' رفع Excel / CSV</div>
 <div class="row"><input type="file" name="file" accept=".xlsx,.xlsm,.csv,.txt,.tsv" required><label><input type="radio" name="mode" value="append" checked> إضافة</label><label><input type="radio" name="mode" value="replace"> استبدال الكل</label><button class="green">رفع</button></div>
-<div class="muted" style="margin-top:6px">الأعمدة: المستخدم | كلمة السر | الوزن | MAC | المدخل — صف العناوين اختياري. <a href="/uploads">الملفات المرفوعة</a></div></form>
-<form method="post" action="/reserve-add"><div class="sub">أو سطر لكل خط: <span class="ltr">user,pass,weight,mac,uplink</span></div><textarea name="bulk" rows="3"></textarea><div class="row" style="margin-top:8px"><button>إضافة للاحتياط</button></div></form></div></div></div>
+<div class="muted" style="margin-top:6px">الأعمدة: المستخدم | كلمة السر | السرعة (Mbps) | MAC | المدخل — صف العناوين اختياري. <a href="/uploads">الملفات المرفوعة</a></div></form>
+<form method="post" action="/reserve-add"><div class="sub">أو سطر لكل خط: <span class="ltr">user,pass,mbps,mac,uplink</span></div><textarea name="bulk" rows="3"></textarea><div class="row" style="margin-top:8px"><button>إضافة للاحتياط</button></div></form></div></div></div>
 
 <div class="card"><div class="hd"><h3>''' + icon("clock") + r'''الخطوط المستبدَلة <span class="tag num">{{failed|length}}</span></h3></div>
 <div class="bd p0 tw"><table><thead><tr><th>التاريخ</th><th>كان ppp</th><th>المستخدم</th><th></th></tr></thead><tbody>
@@ -602,6 +607,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <div class="card"><div class="hd"><h3>''' + icon("log") + r'''أدوات</h3></div><div class="bd row">
 <a class="btn ghost" href="/routes">''' + icon("route") + r'''جدول التوجيه والسجل</a><a class="btn ghost" href="/uploads">''' + icon("upload") + r'''الملفات المرفوعة</a></div></div>
 </section>
+<datalist id="speeds"><option value="4"><option value="8"><option value="16"><option value="25"><option value="50"><option value="100"></datalist>
 </main>
 ''' + TOAST + r'''
 <script>
@@ -620,13 +626,13 @@ async function refresh(){try{const d=await (await fetch('/api/status')).json();l
 for(const s of d){const tr=$('r'+s.i);if(s.state=='UP')up++;if(!tr)continue;const st=tr.querySelector('.state');st.textContent=s.state;st.className='state badge '+s.state;
 for(const k of ['ip','up','df','rx','tx','trx','ttx']){const e=tr.querySelector('.f-'+k);if(e)e.textContent=s[{ip:'ip',up:'uptime',df:'downfor',rx:'rx',tx:'tx',trx:'trx',ttx:'ttx'}[k]];}}
 for(const k of ['rx','tx','trx','ttx']){const v=hb(d.reduce((a,s)=>a+(s[k+'_b']||0),0));const e=$('sum_'+k);if(e)e.textContent=v;if(k[0]=='t'&&$('k_'+k))$('k_'+k).textContent=v;}
-$('sum').textContent=up+' / '+d.length+' متصل';$('k_up').textContent=up;$('k_upbar').style.width=(d.length?up*100/d.length:0)+'%';
+$('sum').textContent=up+' / '+d.length+' متصل';$('k_cap').textContent=d.filter(s=>s.state=='UP').reduce((a,s)=>a+(parseInt(s.weight)||0),0);$('k_up').textContent=up;$('k_upbar').style.width=(d.length?up*100/d.length:0)+'%';
 $('hdot').style.background=up==d.length?'var(--ok)':(up?'var(--warn)':'var(--bad)');}catch(e){}}
 refresh();setInterval(refresh,5000);
 // ---------- توزيع الأحمال ----------
 async function lbtick(){try{const d=await (await fetch('/api/lb')).json();$('lb_ecmp').textContent=d.ecmp;$('lb_total').textContent=d.total;$('k_conn').textContent=d.total;
 if(!d.rows.length){$('lb_rows').innerHTML='<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">لا توجد خطوط متصلة الآن</td></tr>';return;}
-$('lb_rows').innerHTML=d.rows.map(r=>`<tr><td class="num">ppp${r.i}</td><td class="ltr">${r.user}</td><td>${r.uplink||'—'}</td><td class="num">${r.w}</td><td class="num">${r.exp}%</td><td class="num">${r.conns}</td><td class="num b">${r.act}%</td><td><div class="meter"><i style="width:${Math.min(r.act*2,100)}%"></i><b style="inset-inline-start:${Math.min(r.exp*2,100)}%"></b></div></td></tr>`).join('');}catch(e){}}
+$('lb_rows').innerHTML=d.rows.map(r=>`<tr><td class="num">ppp${r.i}</td><td class="ltr">${r.user}</td><td>${r.uplink||'—'}</td><td class="num ltr">${r.w}M</td><td class="num">${r.exp}%</td><td class="num">${r.conns}</td><td class="num b">${r.act}%</td><td><div class="meter"><i style="width:${Math.min(r.act*2,100)}%"></i><b style="inset-inline-start:${Math.min(r.exp*2,100)}%"></b></div></td></tr>`).join('');}catch(e){}}
 setInterval(()=>{const t=document.querySelector('.tab.on');if(t&&(t.dataset.tab==='lbt'||t.dataset.tab==='ov'))lbtick()},10000);
 // ---------- الرسوم ----------
 const N=150,HIST={};function hist(k){return HIST[k]||(HIST[k]=[]);}function push(k,rx,tx){const h=hist(k);h.push([rx,tx]);if(h.length>N)h.shift();}
@@ -651,13 +657,13 @@ ttick();setInterval(ttick,2000);window.addEventListener('resize',redraw);
 </script></body></html>'''
 
 _PAGE_SIMPLE = lambda title_expr, body: (r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>''' + title_expr + ''' — MultiWAN</title>''' + CSS + r'''</head><body>
-''' + _hdr("إدارة خطوط PPPoE", '<a class="btn ghost" href="/">' + icon("back") + 'رجوع للوحة</a>') + r'''<main style="max-width:1100px">''' + body + r'''</main>''' + TOAST + r'''</body></html>''')
+''' + _hdr("إدارة خطوط PPPoE", '<a class="btn ghost" href="/">' + icon("back") + 'رجوع للوحة</a>') + r'''<main style="max-width:1100px">''' + body + r'''<datalist id="speeds"><option value="4"><option value="8"><option value="16"><option value="25"><option value="50"><option value="100"></datalist></main>''' + TOAST + r'''</body></html>''')
 
 EDIT = _PAGE_SIMPLE("تعديل خط", r'''<div class="card" style="max-width:640px;margin:auto"><div class="hd"><h3>''' + icon("edit") + r'''تعديل الخط #{{i}}</h3></div><div class="bd">
 <form method="post"><div class="grid" style="grid-template-columns:1fr 1fr">
 <label class="f">المستخدم<input name="user" value="{{l.user}}" required class="ltr"></label>
 <label class="f">كلمة السر<input name="pass" value="{{l.pass}}" required class="ltr"></label>
-<label class="f">الوزن<input name="weight" value="{{l.weight}}" class="num"></label>
+<label class="f">السرعة (Mbps)<input name="weight" type="number" min="1" max="10000" value="{{l.weight}}" list="speeds" required></label>
 <label class="f">المدخل<select name="uplink">{% for u in ups %}<option value="{{u.name}}" {% if l.uplink==u.name %}selected{% endif %}>{{u.name}} ({{u.iface}})</option>{% endfor %}</select></label>
 <label class="f" style="grid-column:1/-1"><span>MAC — فارغ = تلقائي <span class="ltr">{{auto}}</span></span><input name="mac" value="{{l.mac}}" class="ltr" placeholder="{{auto}}"></label>
 </div><div class="row" style="margin-top:16px"><button class="green">''' + icon("check") + r'''حفظ وتطبيق</button><a class="btn ghost" href="/#ln">إلغاء</a></div></form></div></div>''')
@@ -708,7 +714,7 @@ def add_many():
     l = read_lines(); first = len(l)
     for k in range(count):
         n = str(start + k).zfill(pad)
-        l.append({"user": f.get("utpl","line{n}").replace("{n}", n), "pass": f.get("ptpl","pass{n}").replace("{n}", n), "weight": f.get("weight","1") or "1", "mac": "", "uplink": f.get("uplink","")})
+        l.append({"user": f.get("utpl","line{n}").replace("{n}", n), "pass": f.get("ptpl","pass{n}").replace("{n}", n), "weight": speed(f.get("weight")), "mac": "", "uplink": f.get("uplink","")})
     write_lines(l); out = apply()
     if f.get("state") == "stopped":
         for i in range(first, first + count): sh(f"systemctl disable --now pppoe@{i}")

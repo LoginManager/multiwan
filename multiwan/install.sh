@@ -13,6 +13,13 @@ mkdir -p $D /var/lib/multiwan/uploads /opt/multiwan /etc/ppp/peers /etc/ppp/ip-u
 # ---------- 1) الإعدادات (أول مرة فقط) ----------
 for f in multiwan.conf uplinks.csv lines.csv; do [ -e $D/$f ] || cp $SRC/etc/$f $D/$f; done
 touch $D/reserve.csv $D/failed.csv $D/weights
+# الوزن صار السرعة بالميقا: تحويل القيم القديمة مرة واحدة (1→8M، 2→16M، 3→24M، 4→32M)
+if [ ! -e $D/.speed-mbps ]; then
+  awk -F, -v OFS=, '$3 ~ /^[1-4]$/ {$3=$3*8} {print}' $D/lines.csv > $D/lines.csv.tmp && mv $D/lines.csv.tmp $D/lines.csv
+  awk -F, -v OFS=, '$3 ~ /^[1-4]$/ {$3=$3*8} {print}' $D/reserve.csv > $D/reserve.csv.tmp && mv $D/reserve.csv.tmp $D/reserve.csv
+  awk -F, -v OFS=, '$5 ~ /^[1-4]$/ {$5=$5*8} {print}' $D/failed.csv > $D/failed.csv.tmp && mv $D/failed.csv.tmp $D/failed.csv
+  touch $D/.speed-mbps
+fi
 [ -e $D/failover.conf ]  || echo "FAILOVER_HOURS=24" > $D/failover.conf
 [ -e $D/reconnect.conf ] || printf 'MODE=off\nMIN_HOURS=1\nMAX_HOURS=6\nEVERY_HOURS=6\nSPREAD_SEC=60\nRANDOM_ORDER=1\nONLY_UP=1\n' > $D/reconnect.conf
 chmod 600 $D/*.csv $D/multiwan.conf
