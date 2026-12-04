@@ -145,14 +145,21 @@ class Scaler:
             log("، ".join(done) + f" — السحب {mbps:.0f}M = {util:.0f}% من {cap}M → السعة {cap + add}M")
             self.last_change, self.above = t, 0
         elif self.below >= c["DOWN_SEC"] and cool and len(act) > max(1, c["MIN_LINES"]):
+            # تنييم دفعة واحدة: الأقل اتصالات أولاً، ما دام الباقي ≥ MIN_LINES واستخدامه ≤ منتصف المسافة بين الحدّين
+            target = (c["DOWN_PCT"] + c["UP_PCT"]) / 2
             cand = [i for i in act if L[i]["user"] not in pins]
             if cand:
-                cn = conns()
-                i = min(cand, key=lambda k: (cn.get(100 + k, 0), L[k]["speed"], -k))
-                rest = cap - L[i]["speed"]
-                if rest > 0 and mbps * 100 / rest < c["UP_PCT"] - 10:  # لا تنيّم إن كان الباقي سيقترب من حد التشغيل
-                    mark("drain", i, t); reconcile(); drains.append(i)
-                    log(f"تفريغ ppp{i} ({L[i]['user']}, {L[i]['speed']}M, {cn.get(100 + i, 0)} اتصال) — السحب {util:.0f}% من {cap}M")
+                cn = conns(); rest, n, chosen = cap, len(act), []
+                for i in sorted(cand, key=lambda k: (cn.get(100 + k, 0), L[k]["speed"], -k)):
+                    if n <= max(1, c["MIN_LINES"]): break
+                    r2 = rest - L[i]["speed"]
+                    if r2 <= 0 or mbps * 100 / r2 > target: continue   # ربما خط أصغر يناسب
+                    chosen.append(i); rest, n = r2, n - 1
+                for i in chosen: mark("drain", i, t); drains.append(i)
+                if chosen:
+                    reconcile()
+                    log("تفريغ " + "، ".join(f"ppp{i} ({L[i]['speed']}M, {cn.get(100 + i, 0)} اتصال)" for i in chosen)
+                        + f" — السحب {mbps:.0f}M = {util:.0f}% من {cap}M → السعة {rest}M")
                     self.last_change, self.below = t, 0
         for i in list(drains):
             if not has("drain", i): continue
@@ -166,6 +173,9 @@ class Scaler:
     def status(self, c, L, up, mbps, cap, act):
         st = {"enabled": c["ENABLED"], "mbps": round(mbps, 2), "cap": cap, "util": round(mbps * 100 / cap, 1) if cap else 0,
               "active": len(act), "above": int(self.above), "below": int(self.below),
+              "up_in": max(0, c["UP_SEC"] - int(self.above)) if self.above else None,
+              "down_in": max(0, c["DOWN_SEC"] - int(self.below)) if self.below else None,
+              "can_sleep": len([i for i in act if L[i]["user"] not in pinned()]) > 0 and len(act) > max(1, c["MIN_LINES"]),
               "sleep": [i for i in range(len(L)) if has("sleep", i)], "drain": [i for i in range(len(L)) if has("drain", i)], "ts": int(now())}
         try:
             os.makedirs(RUN, exist_ok=True); open(STATUS + ".tmp", "w").write(json.dumps(st)); os.replace(STATUS + ".tmp", STATUS)

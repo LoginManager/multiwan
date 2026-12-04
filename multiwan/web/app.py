@@ -152,6 +152,20 @@ def as_clear(i):  # تشغيل/إيقاف يدوي يُلغي حالة النو�
 def as_pinned():
     try: return {l.strip() for l in open(ASPIN) if l.strip()}
     except OSError: return set()
+AS_LIVE = r'''{% set ast = asi.st %}{% set age = (now - (ast.ts or 0)) if ast else 9999 %}
+{% if not asi.running or age > 60 %}<div class="note bad">خدمة التشغيل التلقائي لا تعمل — نفّذ داخل الـVM: <b class="ltr">systemctl restart multiwan-autoscale</b></div>
+{% elif ast %}<div class="row" style="margin-bottom:12px;gap:8px">
+<span class="pill">السحب <b class="num ltr">{{ast.mbps}} Mbps</b></span><span class="pill">السعة <b class="num ltr">{{ast.cap}}M</b></span>
+<span class="pill">الاستخدام <b class="num">{{ast.util}}%</b></span><span class="pill">مشاركة <b class="num">{{ast.active}}</b></span>
+<span class="pill SLEEP">نائمة <b class="num">{{ast.sleep|length}}</b></span><span class="pill DRAIN">تُفرَّغ <b class="num">{{ast.drain|length}}</b></span></div>
+{% if not ast.enabled %}<div class="note">التشغيل التلقائي متوقف — فعّله بالأسفل واحفظ.</div>
+{% elif ast.up_in is not none %}<div class="note"><b>السحب فوق {{asi.c.UP_PCT}}%</b> — تشغيل خطوط بعد <b class="num">{{ast.up_in}}</b> ثانية إذا استمر.</div>
+{% elif ast.down_in is not none and ast.can_sleep %}<div class="note"><b>السحب تحت {{asi.c.DOWN_PCT}}%</b> — التنييم يبدأ بعد <b class="num">{{ (ast.down_in // 60)|int }}:{{ '%02d'|format(ast.down_in % 60) }}</b> دقيقة إذا بقي منخفضاً.</div>
+{% elif ast.down_in is not none %}<div class="note">السحب منخفض لكن لا توجد خطوط قابلة للتنييم (الحد الأدنى {{asi.c.MIN_LINES}} أو كل الباقي مثبّت).</div>
+{% else %}<div class="note">الاستخدام بين {{asi.c.DOWN_PCT}}% و {{asi.c.UP_PCT}}% — لا تغيير.</div>{% endif %}{% endif %}'''
+AS_LOG = r'''{% if asi.log %}<div class="sub">آخر الأحداث</div><div class="logbox">{% for l in asi.log %}<div><span class="ltr muted num">{{ l[:19] }}</span> {{ l[19:] }}</div>{% endfor %}</div>{% endif %}'''
+def as_frags(asi):
+    return render_template_string(AS_LIVE, asi=asi, now=time.time()), render_template_string(AS_LOG, asi=asi)
 def as_info():
     import json
     try: st = json.load(open(f"{ASRUN}/status.json"))
@@ -562,11 +576,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 {% if asi.c.ENABLED == '1' %}<span class="badge UP">مفعّل</span>{% else %}<span class="badge STOPPED">متوقف</span>{% endif %}
 {% if not asi.running %}<span class="badge DOWN">الخدمة لا تعمل</span>{% endif %}</div>
 {% set ast = asi.st %}<div class="bd">
-{% if ast %}<div class="row" style="margin-bottom:12px;gap:8px">
-<span class="pill">السحب <b class="num ltr">{{ast.mbps}} Mbps</b></span><span class="pill">السعة <b class="num ltr">{{ast.cap}}M</b></span>
-<span class="pill">الاستخدام <b class="num">{{ast.util}}%</b></span><span class="pill">مشاركة <b class="num">{{ast.active}}</b></span>
-<span class="pill SLEEP">نائمة <b class="num">{{ast.sleep|length}}</b></span><span class="pill DRAIN">تُفرَّغ <b class="num">{{ast.drain|length}}</b></span>
-{% if ast.above %}<span class="pill UP">فوق حد التشغيل منذ {{ast.above}}ث</span>{% endif %}{% if ast.below %}<span class="pill muted">تحت حد التنييم منذ {{ (ast.below/60)|round(1) }}د</span>{% endif %}</div>{% endif %}
+<div id="as_live">{{ as_live|safe }}</div>
 <form method="post" action="/autoscale">
 <label class="row" style="margin-bottom:12px"><input type="checkbox" name="enabled" value="1" {% if asi.c.ENABLED == '1' %}checked{% endif %}> <b>تفعيل التشغيل التلقائي</b></label>
 <div class="grid">
@@ -582,7 +592,7 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <div class="row" style="gap:6px">{% for s in st %}<label class="chip" style="margin:0;padding:5px 10px;cursor:pointer"><input type="checkbox" name="pin" value="{{s.user}}" {% if s.user in asi.pinned %}checked{% endif %}> <span class="ltr">ppp{{s.i}} · {{s.user}}</span> <span class="muted">{{s.weight}}M</span></label>{% endfor %}</div>
 <div class="row" style="margin-top:14px"><button>''' + icon("check") + r'''حفظ</button></div></form>
 <p class="muted">السحب = تنزيل كل الخطوط ÷ مجموع سرعات الخطوط المشاركة. عند التنييم يُخرج الخط من التوزيع أولاً فتكمل اتصالاته القائمة حتى تنتهي، ثم يُطفأ (أو بعد أقصى مدة التفريغ). التشغيل يحتاج ثوانٍ لاتصال PPPoE وقد يأخذ الخط IP جديداً. الخط النائم لا يستبدله الاحتياط ولا تشمله جدولة إعادة الاتصال. «تشغيل الكل» أو زر التشغيل لخط يُلغي نومه يدوياً. بعد إعادة إقلاع الـVM تشتغل كل الخطوط ثم يُعاد التنييم حسب السحب.</p>
-{% if asi.log %}<div class="sub">آخر الأحداث</div><div class="logbox">{% for l in asi.log %}<div><span class="ltr muted num">{{ l[:19] }}</span> {{ l[19:] }}</div>{% endfor %}</div>{% endif %}
+<div id="as_logw">{{ as_logh|safe }}</div>
 </div></div>
 <div class="card"><div class="hd"><h3>''' + icon("cog") + r'''طريقة التوزيع</h3></div><div class="bd">
 <form method="post" action="/lb-mode" class="row"><select name="mode">{% for k, v in lbmodes.items() %}<option value="{{k}}" {% if lb.mode==k %}selected{% endif %}>{{v[0]}}</option>{% endfor %}</select><button>حفظ</button></form>
@@ -689,6 +699,8 @@ refresh();setInterval(refresh,5000);
 async function lbtick(){try{const d=await (await fetch('/api/lb')).json();$('lb_ecmp').textContent=d.ecmp;$('lb_total').textContent=d.total;$('k_conn').textContent=d.total;
 if(!d.rows.length){$('lb_rows').innerHTML='<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">لا توجد خطوط متصلة الآن</td></tr>';return;}
 $('lb_rows').innerHTML=d.rows.map(r=>`<tr><td class="num">ppp${r.i}</td><td class="ltr">${esc(r.user)}</td><td>${esc(r.uplink||'—')}${r.note?`<div class="muted">${esc(r.note)}</div>`:''}</td><td class="num ltr">${r.w}M</td><td class="num">${r.exp}%</td><td class="num">${r.conns}</td><td class="num b">${r.act}%</td><td><div class="meter"><i style="width:${Math.min(r.act*2,100)}%"></i><b style="inset-inline-start:${Math.min(r.exp*2,100)}%"></b></div></td></tr>`).join('');}catch(e){}}
+async function astick(){try{const d=await (await fetch('/api/autoscale')).json();$('as_live').innerHTML=d.live;$('as_logw').innerHTML=d.log;}catch(e){}}
+setInterval(()=>{const t=document.querySelector('.tab.on');if(t&&t.dataset.tab==='lbt')astick()},10000);
 setInterval(()=>{const t=document.querySelector('.tab.on');if(t&&(t.dataset.tab==='lbt'||t.dataset.tab==='ov'))lbtick()},10000);
 // ---------- الرسوم ----------
 const N=150,HIST={};function hist(k){return HIST[k]||(HIST[k]=[]);}function push(k,rx,tx){const h=hist(k);h.push([rx,tx]);if(h.length>N)h.shift();}
@@ -730,6 +742,7 @@ LOG = _PAGE_SIMPLE("{{title}}", r'''<div class="card"><div class="hd"><h3>''' + 
 @app.route("/")
 @auth
 def index():
+    asi = as_info(); asf = as_frags(asi)
     rc = rc_conf(); nexts = []
     rcs = {"random_each": f'عشوائي مستقل {rc["MIN_HOURS"]}–{rc["MAX_HOURS"]} ساعة لكل خط', "cycle": f'دورة كل {rc["EVERY_HOURS"]} ساعة'}.get(rc["MODE"], "معطّل")
     if rc["MODE"] == "random_each":
@@ -737,11 +750,15 @@ def index():
             try: d = int(open(f"{STATE}/next-{i}").read()); nexts.append({"i": i, "user": l["user"], "left": fmt_dur(max(0, d - time.time()))})
             except Exception: nexts.append({"i": i, "user": l["user"], "left": "—"})
     return render_template_string(PAGE, st=status(), ups=uplinks(), free=free_ifaces(), res=read_csv5(RES), failed=read_failed(),
-                                  fo=fo_conf(), rc=rc, rc_state=rcs, nexts=nexts, upmap=uplink_map(), asi=as_info(), net=net_info(), admin_user=creds()[0], lb=lb_info(), lbmodes=LBMODES)
+                                  fo=fo_conf(), rc=rc, rc_state=rcs, nexts=nexts, upmap=uplink_map(), asi=asi, as_live=asf[0], as_logh=asf[1], net=net_info(), admin_user=creds()[0], lb=lb_info(), lbmodes=LBMODES)
 
 @app.route("/api/status")
 @auth
 def api_status(): return jsonify(status())
+@app.route("/api/autoscale")
+@auth
+def api_autoscale():
+    a = as_frags(as_info()); return jsonify({"live": a[0], "log": a[1]})
 @app.route("/api/lb")
 @auth
 def api_lb(): return jsonify(lb_info())
