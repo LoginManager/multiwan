@@ -139,8 +139,12 @@ table ip multiwan {
   }
 }
 table inet filter {
+  # عناوين خطوط PPPoE الحالية — يملؤها multiwan-route.sh عند كل اتصال/انقطاع
+  set pppaddrs { type ipv4_addr; }
   chain input {
     type filter hook input priority 0; policy drop;
+    # عناوين الخطوط لا ترد على البنق من أي جهة (الإنترنت أو العملاء)
+    ip daddr @pppaddrs icmp type echo-request drop
     ct state established,related accept
     iif lo accept
     # الإدارة والعملاء فقط (ومنها البنق)؛ أي شيء يصل من الإنترنت على عناوين PPPoE يُرفض — حتى البنق
