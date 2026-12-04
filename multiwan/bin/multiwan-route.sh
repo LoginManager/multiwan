@@ -33,6 +33,8 @@ for d in /sys/class/net/ppp*; do
   [ -z "$gw" ] && continue
   [ -n "$IF" ] || line_up $n $loc $gw   # المُصلّح: تأكد من جدول/قواعد كل خط حي
   ADDRS="$ADDRS${ADDRS:+, }$loc"
+  # خط يُفرَّغ (multiwan-autoscale): خارج التوزيع، واتصالاته القائمة تكمل عبر جدوله (fwmark)
+  [ -e /run/multiwan/autoscale/drain-${n#ppp} ] && continue
   w=$(awk -v u=${n#ppp} '$1==u{print $2}' /etc/multiwan/weights 2>/dev/null); w=${w:-1}
   NH="$NH nexthop via $gw dev $n weight $w"; cnt=$((cnt+1)); one="via $gw dev $n"
 done

@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+# multiwan-autoscale — تنييم/تشغيل خطوط PPPoE تلقائياً حسب السحب (خدمة multiwan-autoscale.service)
+#
+# كل TICK ثانية: السحب (تنزيل كل الخطوط) ÷ سعة الخطوط المشاركة في التوزيع (مجموع سرعاتها بالميقا)
+#   ≥ UP_PCT% لمدة UP_SEC   → يُلغي تفريغ خط إن وُجد، وإلا يشغّل خطاً نائماً (الأسرع أولاً)
+#   ≤ DOWN_PCT% لمدة DOWN_SEC → يبدأ تفريغ خط (الأقل اتصالات، غير المثبّت) ما دام المشارك > MIN_LINES
+# التفريغ: الخط يخرج من ECMP (لا اتصالات جديدة) وتكمل اتصالاته القائمة عليه (ثبات ct mark)،
+#   ثم يُطفأ (systemctl stop — يبقى enabled) حين تفرغ أو بعد DRAIN_SEC
+# العلامات في /run/multiwan/autoscale (تُمسح عند الإقلاع → كل الخطوط تشتغل ثم يُعاد التحجيم):
+#   drain-N  (وقت بدء التفريغ) — multiwan-route.sh يستثني الخط من ECMP
+#   sleep-N  — الاحتياط وجدولة إعادة الاتصال يتجاهلان الخط
+import csv, json, os, re, subprocess, time
+
+D = "/etc/multiwan"; CONF = f"{D}/autoscale.conf"; PINNED = f"{D}/autoscale-pinned"; LINES = f"{D}/lines.csv"
+RUN = "/run/multiwan/autoscale"; STATUS = f"{RUN}/status.json"; LOG = "/var/lib/multiwan/autoscale.log"
+ROUTE = "/usr/local/sbin/multiwan-route.sh"
+DEFAULTS = {"ENABLED": "0", "MIN_LINES": "4", "UP_PCT": "70", "UP_SEC": "60", "DOWN_PCT": "30",
+            "DOWN_SEC": "600", "DRAIN_SEC": "600", "COOLDOWN_SEC": "60"}
+TICK = 10
+
+# ---------- الوصول للنظام (يُستبدل في الاختبار) ----------
+def now(): return time.time()
+def run(*a): return subprocess.run(a, capture_output=True, text=True)
+def systemctl(action, i): return run("systemctl", action, f"pppoe@{i}")
+def is_enabled(i): return systemctl("is-enabled", i).stdout.strip() == "enabled"
+def is_active(i): return systemctl("is-active", i).stdout.strip() == "active"
+def ppp_up():  # {N: (ifindex, rx_bytes)} للخطوط التي لها IPv4
+    out = {}
+    for line in run("ip", "-4", "-o", "addr", "show").stdout.splitlines():
+        m = re.match(r"\d+:\s+ppp(\d+)\s", line)
+        if not m: continue
+        n = int(m.group(1)); d = f"/sys/class/net/ppp{n}"
+        try: out[n] = (open(d + "/ifindex").read().strip(), int(open(d + "/statistics/rx_bytes").read()))
+        except OSError: pass
+    return out
+DEAD = re.compile(r"\b(TIME_WAIT|CLOSE|CLOSE_WAIT|LAST_ACK|FIN_WAIT|CLOSING)\b")
+def conns():  # mark → عدد الاتصالات الحية (ct mark = 100+N) — المغلقة التي تنتظر الحذف لا تُحسب
+    c = {}
+    for line in run("conntrack", "-L", "-f", "ipv4").stdout.splitlines():
+        m = re.search(r"mark=(\d+)", line)
+        if m and not DEAD.search(line): c[int(m.group(1))] = c.get(int(m.group(1)), 0) + 1
+    return c
+def reconcile(): run(ROUTE)
+def logger(msg): run("logger", "-t", "multiwan", "autoscale: " + msg)
+
+# ---------- إعداد وملفات ----------
+def kv(path, defaults):
+    d = dict(defaults)
+    try:
+        for l in open(path):
+            if "=" in l and not l.lstrip().startswith("#"):
+                k, v = l.strip().split("=", 1); d[k.strip()] = v.split("#")[0].strip()
+    except OSError: pass
+    return d
+def conf():
+    c = kv(CONF, DEFAULTS); out = {"ENABLED": c["ENABLED"] == "1"}
+    for k in DEFAULTS:
+        if k != "ENABLED":
+            try: out[k] = max(0, int(float(c[k])))
+            except ValueError: out[k] = int(DEFAULTS[k])
+    return out
+def speed(v):
+    m = re.match(r"\s*(\d+(?:\.\d+)?)", str(v or "")); return max(1, round(float(m.group(1)))) if m else 16
+def read_lines():
+    try: return [{"user": r[0].strip(), "speed": speed(r[2] if len(r) > 2 else "")} for r in csv.reader(open(LINES)) if r and r[0].strip()]
+    except OSError: return []
+def pinned():
+    try: return {l.strip() for l in open(PINNED) if l.strip()}
+    except OSError: return set()
+def marker(kind, i): return f"{RUN}/{kind}-{i}"
+def has(kind, i): return os.path.exists(marker(kind, i))
+def mark(kind, i, val=""):
+    os.makedirs(RUN, exist_ok=True); open(marker(kind, i), "w").write(str(val))
+def unmark(kind, i):
+    try: os.remove(marker(kind, i))
+    except OSError: pass
+def since(kind, i):
+    try: return float(open(marker(kind, i)).read() or 0)
+    except (OSError, ValueError): return 0.0
+def log(msg):
+    line = time.strftime("%Y-%m-%d %H:%M:%S") + "  " + msg
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        old = open(LOG).read().splitlines()[-299:] if os.path.exists(LOG) else []
+        open(LOG, "w").write("\n".join(old + [line]) + "\n")
+    except OSError: pass
+    logger(msg)
+
+# ---------- المنطق ----------
+class Scaler:
+    def __init__(self):
+        self.prev = {}; self.t = None; self.above = self.below = 0.0; self.last_change = 0.0; self.was_enabled = None
+
+    def rate(self, up, t):  # Mbps تنزيل من مجموع عدّادات ppp (مع تجاهل الخط الذي أعاد الاتصال)
+        delta = 0
+        for n, (idx, rx) in up.items():
+            p = self.prev.get(n)
+            if p and p[0] == idx and rx >= p[1]: delta += rx - p[1]
+        dt = (t - self.t) if self.t else 0
+        self.prev = dict(up); self.t = t
+        return (delta * 8 / dt / 1e6) if dt > 0 else 0.0, dt
+
+    def wake_all(self, L, why):
+        changed = False
+        for i in range(len(L)):
+            if has("drain", i): unmark("drain", i); changed = True
+            if has("sleep", i):
+                unmark("sleep", i); changed = True
+                if is_enabled(i): systemctl("start", i)
+        if changed: reconcile(); log(why)
+
+    def tick(self):
+        c, L, t = conf(), read_lines(), now()
+        up = ppp_up(); mbps, dt = self.rate(up, t)
+        if not c["ENABLED"]:
+            if self.was_enabled is not False: self.wake_all(L, "الوضع التلقائي متوقف — تشغيل كل الخطوط النائمة")
+            self.was_enabled = False; self.above = self.below = 0
+            return self.status(c, L, up, mbps, 0, [])
+        if self.was_enabled is False: log("الوضع التلقائي مفعّل")
+        self.was_enabled = True
+        # اتساق: تشغيل يدوي لخط نائم، أو خط يُفرَّغ انقطع وحده
+        for i in range(len(L)):
+            if has("sleep", i) and is_active(i): unmark("sleep", i); log(f"ppp{i}: شُغّل يدوياً — لم يعد نائماً")
+            if has("drain", i) and i not in up: unmark("drain", i); reconcile()
+        pins = pinned()
+        act = [i for i in range(len(L)) if i in up and not has("drain", i)]
+        cap = sum(L[i]["speed"] for i in act)
+        util = (mbps * 100 / cap) if cap else (100.0 if mbps > 0 else 0.0)
+        self.above = self.above + dt if util >= c["UP_PCT"] else 0
+        self.below = self.below + dt if util <= c["DOWN_PCT"] else 0
+        cool = t - self.last_change >= c["COOLDOWN_SEC"]
+        drains = [i for i in range(len(L)) if has("drain", i)]
+        sleeping = [i for i in range(len(L)) if has("sleep", i) and is_enabled(i) and not is_active(i)]
+        cn = None
+        if self.above >= c["UP_SEC"] and cool and (drains or sleeping):
+            # السعة المطلوبة ليعود الاستخدام تحت (UP_PCT-10)%؛ إن كانت الشبكة مختنقة فالطلب الحقيقي أكبر مما يُقاس
+            need = mbps * 100 / max(10, c["UP_PCT"] - 10) * (1.3 if util >= 95 else 1.0)
+            add, done = 0, []
+            for i in sorted(drains, key=lambda k: -L[k]["speed"]):   # أسرع سعة: خطوط ما زالت متصلة
+                unmark("drain", i); add += L[i]["speed"]; done.append(f"إلغاء تفريغ ppp{i}")
+            if drains: reconcile()
+            for i in sorted(sleeping, key=lambda k: (-L[k]["speed"], k)):
+                if done and cap + add >= need: break
+                unmark("sleep", i); systemctl("start", i); add += L[i]["speed"]; done.append(f"تشغيل ppp{i} ({L[i]['speed']}M)")
+            log("، ".join(done) + f" — السحب {mbps:.0f}M = {util:.0f}% من {cap}M → السعة {cap + add}M")
+            self.last_change, self.above = t, 0
+        elif self.below >= c["DOWN_SEC"] and cool and len(act) > max(1, c["MIN_LINES"]):
+            cand = [i for i in act if L[i]["user"] not in pins]
+            if cand:
+                cn = conns()
+                i = min(cand, key=lambda k: (cn.get(100 + k, 0), L[k]["speed"], -k))
+                rest = cap - L[i]["speed"]
+                if rest > 0 and mbps * 100 / rest < c["UP_PCT"] - 10:  # لا تنيّم إن كان الباقي سيقترب من حد التشغيل
+                    mark("drain", i, t); reconcile(); drains.append(i)
+                    log(f"تفريغ ppp{i} ({L[i]['user']}, {L[i]['speed']}M, {cn.get(100 + i, 0)} اتصال) — السحب {util:.0f}% من {cap}M")
+                    self.last_change, self.below = t, 0
+        for i in list(drains):
+            if not has("drain", i): continue
+            if cn is None: cn = conns()
+            left = cn.get(100 + i, 0)
+            if left == 0 or t - since("drain", i) >= c["DRAIN_SEC"]:
+                unmark("drain", i); mark("sleep", i, t); systemctl("stop", i)
+                log(f"تنييم ppp{i} ({L[i]['user']}) — " + ("فرغ من الاتصالات" if left == 0 else f"انتهت مهلة التفريغ ({left} اتصال قُطع)"))
+        return self.status(c, L, up, mbps, cap, act)
+
+    def status(self, c, L, up, mbps, cap, act):
+        st = {"enabled": c["ENABLED"], "mbps": round(mbps, 2), "cap": cap, "util": round(mbps * 100 / cap, 1) if cap else 0,
+              "active": len(act), "above": int(self.above), "below": int(self.below),
+              "sleep": [i for i in range(len(L)) if has("sleep", i)], "drain": [i for i in range(len(L)) if has("drain", i)], "ts": int(now())}
+        try:
+            os.makedirs(RUN, exist_ok=True); open(STATUS + ".tmp", "w").write(json.dumps(st)); os.replace(STATUS + ".tmp", STATUS)
+        except OSError: pass
+        return st
+
+if __name__ == "__main__":
+    s = Scaler()
+    while True:
+        try: s.tick()
+        except Exception as e: logger(f"error: {e}")
+        time.sleep(TICK)

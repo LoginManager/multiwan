@@ -10,6 +10,7 @@ now=$(date +%s); N=$(grep -c . $CSV); changed=0
 for i in $(seq 0 $((N-1))); do
   f=/var/lib/multiwan/down-$i
   systemctl is-enabled -q pppoe@$i 2>/dev/null || { rm -f $f; continue; }
+  [ -e /run/multiwan/autoscale/sleep-$i ] && { rm -f $f; continue; }   # نائم عمداً (multiwan-autoscale)
   if ip -4 -o addr show dev ppp$i 2>/dev/null | grep -q inet; then rm -f $f; continue; fi
   [ -f $f ] || { echo $now > $f; continue; }
   dur=$(( (now-$(cat $f))/3600 )); [ $dur -lt $HOURS ] && continue

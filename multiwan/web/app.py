@@ -140,6 +140,25 @@ def kv(path, defaults):
     except Exception: pass
     return d
 def fo_conf(): return kv(FOCONF, {"FAILOVER_HOURS": "24"})
+# ---------- التشغيل التلقائي حسب السحب (multiwan-autoscale) ----------
+ASCONF, ASPIN, ASRUN, ASLOG = f"{D}/autoscale.conf", f"{D}/autoscale-pinned", "/run/multiwan/autoscale", f"{STATE}/autoscale.log"
+ASDEF = {"ENABLED": "0", "MIN_LINES": "4", "UP_PCT": "70", "UP_SEC": "60", "DOWN_PCT": "30", "DOWN_SEC": "600", "DRAIN_SEC": "600", "COOLDOWN_SEC": "60"}
+def as_conf(): return kv(ASCONF, ASDEF)
+def as_mark(kind, i): return os.path.exists(f"{ASRUN}/{kind}-{i}")
+def as_clear(i):  # تشغيل/إيقاف يدوي يُلغي حالة النوم/التفريغ
+    for k in ("sleep", "drain"):
+        try: os.remove(f"{ASRUN}/{k}-{i}")
+        except OSError: pass
+def as_pinned():
+    try: return {l.strip() for l in open(ASPIN) if l.strip()}
+    except OSError: return set()
+def as_info():
+    import json
+    try: st = json.load(open(f"{ASRUN}/status.json"))
+    except Exception: st = {}
+    try: logl = open(ASLOG).read().splitlines()[-15:][::-1]
+    except OSError: logl = []
+    return {"c": as_conf(), "st": st, "log": logl, "pinned": as_pinned(), "running": sh("systemctl is-active multiwan-autoscale") == "active"}
 def rc_conf(): return kv(RCCONF, {"MODE": "off", "MIN_HOURS": "1", "MAX_HOURS": "6", "EVERY_HOURS": "6", "SPREAD_SEC": "60", "RANDOM_ORDER": "1", "ONLY_UP": "1"})
 
 def human(n):
@@ -221,8 +240,11 @@ def uplink_map():  # الاسم → المدخل، و"" → الافتراضي (
 def lb_info():
     lines, marks, um = read_lines(), {}, uplink_map()
     ct = subprocess.run(["conntrack", "-L", "-f", "ipv4"], capture_output=True, text=True) if sh("command -v conntrack") else None
-    if ct is not None:
-        for m in re.findall(r"mark=(\d+)", ct.stdout): marks[int(m)] = marks.get(int(m), 0) + 1
+    if ct is not None:   # الاتصالات الحية فقط (المغلقة تبقى في conntrack دقيقتين)
+        dead = re.compile(r"\b(TIME_WAIT|CLOSE|CLOSE_WAIT|LAST_ACK|FIN_WAIT|CLOSING)\b")
+        for line in ct.stdout.splitlines():
+            m = re.search(r"mark=(\d+)", line)
+            if m and not dead.search(line): marks[int(m.group(1))] = marks.get(int(m.group(1)), 0) + 1
     rows = []
     for i, l in enumerate(lines):
         if not os.path.exists(f"/sys/class/net/ppp{i}") or not sh(f"ip -4 -o addr show dev ppp{i}"): continue
@@ -256,6 +278,8 @@ def status():
             ds = int(open(f"{STATE}/down-{i}").read()); downfor = fmt_dur(time.time() - ds) if not ip else ""
         except Exception: pass
         state = "UP" if ip else ("CONNECTING" if active else ("STOPPED" if not enabled else "DOWN"))
+        if ip and as_mark("drain", i): state = "DRAIN"
+        elif not active and enabled and as_mark("sleep", i): state = "SLEEP"
         u = U.get(l["user"], [0, 0, ""]); srx, stx = session_usage(i, base) if ip else (0, 0)
         trx, ttx = u[0] + srx, u[1] + stx
         res.append({"i": i, "user": l["user"], "weight": l["weight"], "mac": mac, "uplink": l["uplink"], "iface": link, "ip": ip or "-",
@@ -361,6 +385,7 @@ tbody tr:hover{background:color-mix(in srgb,var(--brand) 6%,transparent)}tfoot t
 .UP{color:var(--ok)}.DOWN{color:var(--bad)}.CONNECTING{color:var(--warn)}.STOPPED,.UNKNOWN{color:var(--idle)}
 .badge.UP{background:color-mix(in srgb,var(--ok) 14%,transparent)}.badge.DOWN{background:color-mix(in srgb,var(--bad) 14%,transparent)}
 .badge.CONNECTING{background:color-mix(in srgb,var(--warn) 14%,transparent)}.badge.CONNECTING:before{animation:pulse 1s infinite}
+.SLEEP{color:#818cf8}.DRAIN{color:#f97316}.badge.SLEEP{background:color-mix(in srgb,#818cf8 16%,transparent)}.badge.DRAIN{background:color-mix(in srgb,#f97316 15%,transparent)}
 .badge.STOPPED,.badge.UNKNOWN{background:color-mix(in srgb,var(--idle) 16%,transparent)}@keyframes pulse{50%{opacity:.25}}
 .tag{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--panel2);border:1px solid var(--line);font-size:12px}
 /* controls */
@@ -370,7 +395,7 @@ button.ghost,.btn.ghost{background:var(--panel2);color:var(--text);border-color:
 button.green{background:#16a34a}button.red{background:#dc2626}button.orange{background:#d97706}button.gray{background:#475569}
 .ib{width:30px;height:30px;padding:0;border-radius:8px;background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
 .ib:hover{color:var(--text);background:var(--line)}.ib.ok:hover{color:var(--ok)}.ib.warn:hover{color:var(--warn)}.ib.bad:hover{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--line))}
-.acts{display:flex;gap:5px}.upc{display:flex;flex-direction:column;align-items:flex-start;gap:3px}.upc .muted{font-size:11.5px;line-height:1.2}form.inline{display:inline}
+.acts{display:flex;gap:5px}.logbox{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:8px 14px;max-height:260px;overflow:auto;font-size:13px}.logbox div{padding:4px 0;border-bottom:1px dashed var(--line)}.logbox div:last-child{border:0}.logbox .muted{margin-inline-end:10px}.upc{display:flex;flex-direction:column;align-items:flex-start;gap:3px}.upc .muted{font-size:11.5px;line-height:1.2}form.inline{display:inline}
 input,select,textarea{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:8px 10px;font:inherit;font-size:13.5px;outline:none;transition:border .15s,box-shadow .15s}
 input:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}
 select.mini{padding:4px 8px;font-size:12.5px;border-radius:7px}textarea{width:100%;direction:ltr;font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
@@ -533,6 +558,32 @@ PAGE = r'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 {% if not lb.rows %}<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">لا توجد خطوط متصلة الآن</td></tr>{% endif %}
 </tbody></table></div>
 <div class="bd muted">المقياس ×2. التوزيع بعدد الاتصالات وليس بالسرعة، ويقترب من المتوقع كلما زاد عدد العملاء والاتصالات.</div></div>
+<div class="card" id="autoscale"><div class="hd"><h3>''' + icon("power") + r'''التشغيل التلقائي حسب السحب</h3><span class="sp"></span>
+{% if asi.c.ENABLED == '1' %}<span class="badge UP">مفعّل</span>{% else %}<span class="badge STOPPED">متوقف</span>{% endif %}
+{% if not asi.running %}<span class="badge DOWN">الخدمة لا تعمل</span>{% endif %}</div>
+{% set ast = asi.st %}<div class="bd">
+{% if ast %}<div class="row" style="margin-bottom:12px;gap:8px">
+<span class="pill">السحب <b class="num ltr">{{ast.mbps}} Mbps</b></span><span class="pill">السعة <b class="num ltr">{{ast.cap}}M</b></span>
+<span class="pill">الاستخدام <b class="num">{{ast.util}}%</b></span><span class="pill">مشاركة <b class="num">{{ast.active}}</b></span>
+<span class="pill SLEEP">نائمة <b class="num">{{ast.sleep|length}}</b></span><span class="pill DRAIN">تُفرَّغ <b class="num">{{ast.drain|length}}</b></span>
+{% if ast.above %}<span class="pill UP">فوق حد التشغيل منذ {{ast.above}}ث</span>{% endif %}{% if ast.below %}<span class="pill muted">تحت حد التنييم منذ {{ (ast.below/60)|round(1) }}د</span>{% endif %}</div>{% endif %}
+<form method="post" action="/autoscale">
+<label class="row" style="margin-bottom:12px"><input type="checkbox" name="enabled" value="1" {% if asi.c.ENABLED == '1' %}checked{% endif %}> <b>تفعيل التشغيل التلقائي</b></label>
+<div class="grid">
+<label class="f">الحد الأدنى من الخطوط الشغّالة<input name="min_lines" type="number" min="1" value="{{asi.c.MIN_LINES}}"></label>
+<label class="f">تشغيل خط إذا تجاوز السحب (%)<input name="up_pct" type="number" min="10" max="100" value="{{asi.c.UP_PCT}}"></label>
+<label class="f">لمدة (ثانية)<input name="up_sec" type="number" min="10" value="{{asi.c.UP_SEC}}"></label>
+<label class="f">تنييم خط إذا نزل السحب عن (%)<input name="down_pct" type="number" min="0" max="90" value="{{asi.c.DOWN_PCT}}"></label>
+<label class="f">لمدة (دقيقة)<input name="down_sec" type="number" min="1" step="0.5" value="{{ (asi.c.DOWN_SEC|int / 60)|round(1) }}"></label>
+<label class="f">أقصى مدة تفريغ قبل الإطفاء (دقيقة)<input name="drain_sec" type="number" min="0" step="0.5" value="{{ (asi.c.DRAIN_SEC|int / 60)|round(1) }}"></label>
+<label class="f">فاصل بين أي تغييرين (ثانية)<input name="cooldown_sec" type="number" min="10" value="{{asi.c.COOLDOWN_SEC}}"></label>
+</div>
+<div class="sub" style="margin-top:16px">خطوط شغّالة دائماً (لا تُنيَّم أبداً)</div>
+<div class="row" style="gap:6px">{% for s in st %}<label class="chip" style="margin:0;padding:5px 10px;cursor:pointer"><input type="checkbox" name="pin" value="{{s.user}}" {% if s.user in asi.pinned %}checked{% endif %}> <span class="ltr">ppp{{s.i}} · {{s.user}}</span> <span class="muted">{{s.weight}}M</span></label>{% endfor %}</div>
+<div class="row" style="margin-top:14px"><button>''' + icon("check") + r'''حفظ</button></div></form>
+<p class="muted">السحب = تنزيل كل الخطوط ÷ مجموع سرعات الخطوط المشاركة. عند التنييم يُخرج الخط من التوزيع أولاً فتكمل اتصالاته القائمة حتى تنتهي، ثم يُطفأ (أو بعد أقصى مدة التفريغ). التشغيل يحتاج ثوانٍ لاتصال PPPoE وقد يأخذ الخط IP جديداً. الخط النائم لا يستبدله الاحتياط ولا تشمله جدولة إعادة الاتصال. «تشغيل الكل» أو زر التشغيل لخط يُلغي نومه يدوياً. بعد إعادة إقلاع الـVM تشتغل كل الخطوط ثم يُعاد التنييم حسب السحب.</p>
+{% if asi.log %}<div class="sub">آخر الأحداث</div><div class="logbox">{% for l in asi.log %}<div><span class="ltr muted num">{{ l[:19] }}</span> {{ l[19:] }}</div>{% endfor %}</div>{% endif %}
+</div></div>
 <div class="card"><div class="hd"><h3>''' + icon("cog") + r'''طريقة التوزيع</h3></div><div class="bd">
 <form method="post" action="/lb-mode" class="row"><select name="mode">{% for k, v in lbmodes.items() %}<option value="{{k}}" {% if lb.mode==k %}selected{% endif %}>{{v[0]}}</option>{% endfor %}</select><button>حفظ</button></form>
 <p class="muted" style="margin-bottom:0">«كل عميل على خط واحد» يمنع مشاكل المواقع التي ترفض تغيّر الـIP (بنوك، ألعاب، كابتشا)، لكن العميل الواحد لا يستفيد من أكثر من خط. التغيير يُطبَّق على الاتصالات الجديدة.</p></div></div>
@@ -686,7 +737,7 @@ def index():
             try: d = int(open(f"{STATE}/next-{i}").read()); nexts.append({"i": i, "user": l["user"], "left": fmt_dur(max(0, d - time.time()))})
             except Exception: nexts.append({"i": i, "user": l["user"], "left": "—"})
     return render_template_string(PAGE, st=status(), ups=uplinks(), free=free_ifaces(), res=read_csv5(RES), failed=read_failed(),
-                                  fo=fo_conf(), rc=rc, rc_state=rcs, nexts=nexts, upmap=uplink_map(), net=net_info(), admin_user=creds()[0], lb=lb_info(), lbmodes=LBMODES)
+                                  fo=fo_conf(), rc=rc, rc_state=rcs, nexts=nexts, upmap=uplink_map(), asi=as_info(), net=net_info(), admin_user=creds()[0], lb=lb_info(), lbmodes=LBMODES)
 
 @app.route("/api/status")
 @auth
@@ -745,27 +796,27 @@ def delete(i):
     return redirect("/")
 @app.route("/stop/<int:i>", methods=["POST"])
 @auth
-def stop(i): sh(f"systemctl disable --now pppoe@{i}"); return redirect("/")
+def stop(i): as_clear(i); sh(f"systemctl disable --now pppoe@{i}"); return redirect("/")
 @app.route("/start/<int:i>", methods=["POST"])
 @auth
-def start(i): sh(f"systemctl enable --now pppoe@{i}"); return redirect("/")
+def start(i): as_clear(i); sh(f"systemctl enable --now pppoe@{i}"); sh("/usr/local/sbin/multiwan-route.sh"); return redirect("/")
 @app.route("/restart/<int:i>", methods=["POST"])
 @auth
-def restart(i): sh(f"systemctl restart pppoe@{i}"); return redirect("/")
+def restart(i): as_clear(i); sh(f"systemctl restart pppoe@{i}"); return redirect("/")
 @app.route("/stop-all", methods=["POST"])
 @auth
 def stop_all():
-    for i in range(len(read_lines())): sh(f"systemctl disable --now pppoe@{i}")
+    for i in range(len(read_lines())): as_clear(i); sh(f"systemctl disable --now pppoe@{i}")
     return redirect("/")
 @app.route("/start-all", methods=["POST"])
 @auth
 def start_all():
-    for i in range(len(read_lines())): sh(f"systemctl enable --now pppoe@{i}")
-    return redirect("/")
+    for i in range(len(read_lines())): as_clear(i); sh(f"systemctl enable --now pppoe@{i}")
+    sh("/usr/local/sbin/multiwan-route.sh"); return redirect("/")
 @app.route("/restart-all", methods=["POST"])
 @auth
 def restart_all():
-    for i in range(len(read_lines())): sh(f"systemctl is-enabled -q pppoe@{i} && systemctl restart pppoe@{i}")
+    for i in range(len(read_lines())): sh(f"systemctl try-restart pppoe@{i}")
     return redirect("/")
 @app.route("/apply", methods=["POST"])
 @auth
@@ -797,6 +848,24 @@ def usage_reset_one(i):
 @app.route("/usage-reset-all", methods=["POST"])
 @auth
 def usage_reset_all(): usage_reset(); flash("صُفّر الإجمالي لكل المستخدمين"); return redirect("/")
+
+# --- التشغيل التلقائي حسب السحب ---
+@app.route("/autoscale", methods=["POST"])
+@auth
+def autoscale_conf():
+    f = request.form; c = as_conf(); c["ENABLED"] = "1" if f.get("enabled") else "0"
+    lim = {"MIN_LINES": (1, 500), "UP_PCT": (10, 100), "DOWN_PCT": (0, 90), "UP_SEC": (10, 3600), "DOWN_SEC": (60, 86400), "DRAIN_SEC": (0, 86400), "COOLDOWN_SEC": (10, 3600)}
+    mult = {"UP_SEC": 1, "DOWN_SEC": 60, "DRAIN_SEC": 60, "COOLDOWN_SEC": 1}   # الدقائق في النموذج → ثوانٍ
+    for k, (lo, hi) in lim.items():
+        try: c[k] = str(max(lo, min(hi, int(float(f.get(k.lower(), "")) * mult.get(k, 1)))))
+        except ValueError: pass
+    if int(c["DOWN_PCT"]) >= int(c["UP_PCT"]) - 10: c["DOWN_PCT"] = str(max(0, int(c["UP_PCT"]) - 20))
+    with open(ASCONF + ".tmp", "w") as fh: fh.write("".join(f"{k}={c[k]}\n" for k in ASDEF))
+    os.replace(ASCONF + ".tmp", ASCONF)
+    users = {l["user"] for l in read_lines()}
+    with open(ASPIN, "w") as fh: fh.write("".join(u + "\n" for u in f.getlist("pin") if u in users))
+    flash("التشغيل التلقائي: " + ("مفعّل" if c["ENABLED"] == "1" else "متوقف — كل الخطوط النائمة ستعمل") + " — يُطبَّق خلال 10 ثوانٍ")
+    return redirect("/#autoscale")
 
 # --- كلمة السر ---
 @app.route("/password", methods=["POST"])

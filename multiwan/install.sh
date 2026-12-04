@@ -21,6 +21,7 @@ if [ ! -e $D/.speed-mbps ]; then
   touch $D/.speed-mbps
 fi
 [ -e $D/failover.conf ]  || echo "FAILOVER_HOURS=24" > $D/failover.conf
+[ -e $D/autoscale.conf ] || printf 'ENABLED=0\nMIN_LINES=4\nUP_PCT=70\nUP_SEC=60\nDOWN_PCT=30\nDOWN_SEC=600\nDRAIN_SEC=600\nCOOLDOWN_SEC=60\n' > $D/autoscale.conf
 [ -e $D/reconnect.conf ] || printf 'MODE=off\nMIN_HOURS=1\nMAX_HOURS=6\nEVERY_HOURS=6\nSPREAD_SEC=60\nRANDOM_ORDER=1\nONLY_UP=1\n' > $D/reconnect.conf
 chmod 600 $D/*.csv $D/multiwan.conf
 . $D/multiwan.conf
@@ -101,6 +102,7 @@ systemctl enable --now ssh >/dev/null 2>&1 || true; systemctl restart ssh || tru
 # ---------- 4) السكربتات ----------
 install -m 755 $SRC/bin/macvlan-up.sh $SRC/bin/multiwan-apply.sh $SRC/bin/pppoe-line.sh $SRC/bin/multiwan-route.sh $SRC/bin/multiwan-ifnames.sh $SRC/bin/multiwan-lan.sh $SRC/bin/multiwan-usage.sh \
                $SRC/bin/multiwan-failover.sh $SRC/bin/multiwan-reconnect.sh /usr/local/sbin/
+install -m 755 $SRC/bin/multiwan-autoscale /usr/local/sbin/multiwan-autoscale
 install -m 755 $SRC/bin/wanstat $SRC/bin/multiwan-update /usr/local/bin/
 ln -sf /usr/local/sbin/multiwan-route.sh /etc/ppp/ip-up.d/50-multiwan
 ln -sf /usr/local/sbin/multiwan-route.sh /etc/ppp/ip-down.d/50-multiwan
@@ -178,8 +180,8 @@ nft -f /etc/nftables.conf
 rm -f /etc/cron.d/pppoe-reconnect /etc/cron.d/pppoe-random-each
 systemctl daemon-reload
 systemctl enable multiwan-ifnames >/dev/null 2>&1 || true
-systemctl enable --now nftables macvlan multiwan-web multiwan-reconcile.timer multiwan-failover.timer multiwan-reconnect.timer >/dev/null 2>&1
-systemctl restart nftables macvlan multiwan-web
+systemctl enable --now nftables macvlan multiwan-web multiwan-reconcile.timer multiwan-failover.timer multiwan-reconnect.timer multiwan-autoscale >/dev/null 2>&1
+systemctl restart nftables macvlan multiwan-web multiwan-autoscale
 /usr/local/sbin/multiwan-apply.sh
 
 echo

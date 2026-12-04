@@ -9,7 +9,8 @@ MODE=${MODE:-off}; [ "$MODE" = off ] && exit 0
 N=$(grep -c . $D/lines.csv); now=$(date +%s)
 exec 6>/run/multiwan-reconnect.lock; flock -n 6 || exit 0
 isup() { ip -4 -o addr show dev ppp$1 2>/dev/null | grep -q inet; }
-ok()   { systemctl is-enabled -q pppoe@$1 2>/dev/null && { [ "${ONLY_UP:-1}" != 1 ] || isup $1; }; }
+ok()   { [ -e /run/multiwan/autoscale/sleep-$1 ] || [ -e /run/multiwan/autoscale/drain-$1 ] && return 1   # نائم/يُفرَّغ
+         systemctl is-enabled -q pppoe@$1 2>/dev/null && { [ "${ONLY_UP:-1}" != 1 ] || isup $1; }; }
 
 if [ "$MODE" = random_each ]; then
   MIN=$(awk -v h="${MIN_HOURS:-1}" 'BEGIN{printf "%d",h*3600}'); MAX=$(awk -v h="${MAX_HOURS:-6}" 'BEGIN{printf "%d",h*3600}'); [ $MAX -lt $MIN ] && MAX=$MIN
