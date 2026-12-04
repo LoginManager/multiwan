@@ -28,6 +28,7 @@ plugin $PLUGIN mv$i
 user "$u"
 unit $i
 noipdefault
+noipv6
 noauth
 nodefaultroute
 nodetach

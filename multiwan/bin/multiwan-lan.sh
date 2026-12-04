@@ -36,6 +36,7 @@ cat > $NET/30-lan.network <<EOF
 Name=$NEW_IF
 [Network]
 Address=$NEW_IP
+LinkLocalAddressing=no
 IPv6AcceptRA=no
 EOF
 

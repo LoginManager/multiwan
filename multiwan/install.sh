@@ -34,6 +34,8 @@ Name=$MGMT_IF
 [Network]
 Address=$MGMT_IP
 DNS=$DNS
+LinkLocalAddressing=no
+IPv6AcceptRA=no
 EOF
 # ردود الإدارة (اللوحة/SSH) ترجع عبر gateway الإدارة من أي شبكة — دون أن يمر ترافيك العملاء منه
 MGMT_NET=$(python3 -c 'import ipaddress,sys;print(ipaddress.ip_interface(sys.argv[1]).network)' "$MGMT_IP")
@@ -56,6 +58,7 @@ cat > /etc/systemd/network/30-lan.network <<EOF
 Name=$LAN_IF
 [Network]
 Address=$LAN_IP
+LinkLocalAddressing=no
 IPv6AcceptRA=no
 EOF
 rm -f /etc/systemd/network/20-up-*.network
@@ -140,8 +143,8 @@ table inet filter {
     type filter hook input priority 0; policy drop;
     ct state established,related accept
     iif lo accept
+    # الإدارة والعملاء فقط (ومنها البنق)؛ أي شيء يصل من الإنترنت على عناوين PPPoE يُرفض — حتى البنق
     iifname { "$MGMT_IF", "$LAN_IF" } accept
-    icmp type echo-request accept
   }
   chain forward {
     type filter hook forward priority 0; policy drop;
@@ -159,6 +162,10 @@ net.ipv4.fib_multipath_hash_policy=1
 net.ipv4.conf.all.rp_filter=2
 net.ipv4.conf.default.rp_filter=2
 net.netfilter.nf_conntrack_max=1048576
+# IPv6 معطّل بالكامل (الخطوط والعملاء والإدارة)
+net.ipv6.conf.all.disable_ipv6=1
+net.ipv6.conf.default.disable_ipv6=1
+net.ipv6.conf.lo.disable_ipv6=1
 EOF
 sysctl --system >/dev/null
 nft -f /etc/nftables.conf
